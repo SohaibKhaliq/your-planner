@@ -3,6 +3,26 @@
 All notable changes to Your Planner are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.2.1] - 2026-12-31
+
+- Exactness polish against the reference design: default wordmark is
+  "Your Planner" (still editable), the orb is a marbled iridescent world
+  in a fine tick ring (slow swirl + breathing, no sun-like arc), clean
+  rows (actions on hover/focus, ⋯ on touch), collapsed add forms,
+  part-filled water glass, move ring, slim sleep/check-in bars, true
+  dot-matrix LED countdowns, category line icons in the year legend,
+  goal cards, and Balance check, and a per-area Balance check with an
+  always-actionable One small shift.
+- Goals gain optional current/target/unit metric fields (backward
+  compatible), so cards can read "42 / 120 training runs" with a
+  remaining/pace footer; percent remains the fallback.
+- Premium motion throughout: sliding nav pill, view/card stagger,
+  count-ups, growing bars, staggered year cells with glow pulse,
+  animated pie morph while sliding, checkbox draw + strikethrough
+  sweep, hover lifts, Play my year transitions. All motion respects
+  prefers-reduced-motion and uses transform/opacity where possible.
+- Greeting uses your name from Settings (or your account display name).
+
 ## [1.2.0] - 2026-12-31
 
 - New default design, "Plum Evening": dark plum gradient, hairline cards,

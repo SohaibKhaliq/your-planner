@@ -1,6 +1,6 @@
 "use strict";
 /*
- * Your Planner v1.2.0 — free and open source under GPL-3.0.
+ * Your Planner v1.2.1 — free and open source under GPL-3.0.
  * Copyright (C) 2026 Sohaib Khaliq
  * Guest mode stores data locally in the browser (localStorage).
  * Optional accounts sync the planner document to the server (PostgreSQL).
@@ -53,13 +53,13 @@ function defaultState() {
   var balance = {}, ideal = {};
   DEFAULT_AREAS.forEach(function (a) { balance[a.key] = a.def; ideal[a.key] = a.def; });
   return {
-    name: "My 2027",
+    name: "Your Planner",
     intention: "One day at a time, all year.",
     settings: {
       theme: "system", accent: "green", weekStart: "monday", timeFormat: "24",
       waterUnit: "glasses", weightUnit: "kg", distanceUnit: "km",
       waterTarget: 8, reviewDay: "sunday", notifications: false,
-      hidden: {}, skinId: "plum", skinChosen: false, uiV12: true, customSkins: [], font: "system",
+      hidden: {}, displayName: "", skinId: "plum", skinChosen: false, uiV12: true, customSkins: [], font: "system",
       fontScale: 1, radius: 18, density: "comfortable", cardStyle: "bordered",
       bgStyle: "solid", autoSkin: { enabled: false, daySkin: "light", nightSkin: "midnight", dayStart: "07:00", nightStart: "19:00" },
       perViewAccents: {}
@@ -88,9 +88,9 @@ function defaultState() {
     },
     keyDates: [],
     goals: [
-      { id: uid(), area: "Health", title: "", why: "", targetDate: "", progress: 0, catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] },
-      { id: uid(), area: "Money", title: "", why: "", targetDate: "", progress: 0, catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] },
-      { id: uid(), area: "Growth", title: "", why: "", targetDate: "", progress: 0, catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] }
+      { id: uid(), area: "Health", title: "", why: "", targetDate: "", progress: 0, metricCurrent: "", metricTarget: "", metricUnit: "", catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] },
+      { id: uid(), area: "Money", title: "", why: "", targetDate: "", progress: 0, metricCurrent: "", metricTarget: "", metricUnit: "", catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] },
+      { id: uid(), area: "Growth", title: "", why: "", targetDate: "", progress: 0, metricCurrent: "", metricTarget: "", metricUnit: "", catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] }
     ],
     areas: DEFAULT_AREAS.map(function (a) { return { key: a.key, label: a.label, color: a.color, fixed: !!a.fixed }; }),
     balance: balance, idealBalance: ideal,
@@ -117,6 +117,7 @@ function mergeState(parsed) {
       if (fresh) a.color = fresh.color;
     }
   });
+  if (base.name === "My 2027") base.name = "Your Planner";
   if (!base.top3) base.top3 = {};
   if (!base.braindump) base.braindump = [];
   if (!base.monthFocus) base.monthFocus = {};
@@ -248,7 +249,19 @@ STRINGS.views.forEach(function (view) {
   tabsNav.appendChild(tab);
 });
 var tabs = Array.prototype.slice.call(tabsNav.querySelectorAll('[role="tab"]'));
+var tabThumb = h("span", "tab-thumb");
+tabThumb.setAttribute("aria-hidden", "true");
+tabsNav.insertBefore(tabThumb, tabsNav.firstChild);
+function moveTabThumb() {
+  var active = tabsNav.querySelector('[aria-selected="true"]');
+  if (!active || active.classList.contains("nav-hidden")) { tabThumb.style.opacity = "0"; return; }
+  tabThumb.style.opacity = "1";
+  tabThumb.style.width = active.offsetWidth + "px";
+  tabThumb.style.transform = "translateX(" + active.offsetLeft + "px)";
+}
+window.addEventListener("resize", moveTabThumb);
 function selectTab(tab, focus) {
+  animateNextRender = true;
   tabs.forEach(function (t) {
     var active = t === tab;
     t.setAttribute("aria-selected", active ? "true" : "false");
@@ -258,6 +271,7 @@ function selectTab(tab, focus) {
   if (focus) tab.focus();
   if (typeof applySkin === "function") applySkin(tab.getAttribute("data-view"));
   renderView(tab.getAttribute("data-view"));
+  requestAnimationFrame(moveTabThumb);
 }
 tabs.forEach(function (tab, i) {
   tab.addEventListener("click", function () { selectTab(tab, false); });
@@ -281,12 +295,13 @@ function renderView(view) {
   else if (view === "review") renderReview();
   else if (view === "settings") renderSettings();
   renderBanners();
+  polishEnter(view);
 }
 function renderAll() {
   applySettings();
   var nameInput = $("planner-name");
   nameInput.value = state.name;
-  document.title = (state.name || "My 2027") + " — Your Planner";
+  document.title = state.name && state.name !== "Your Planner" ? state.name + " — Your Planner" : "Your Planner — 2027";
   var active = tabsNav.querySelector('[aria-selected="true"]') || tabs[0];
   tabs.forEach(function (t) {
     var isActive = t === active;
@@ -295,10 +310,11 @@ function renderAll() {
     $("view-" + t.getAttribute("data-view")).hidden = !isActive;
   });
   renderView(active.getAttribute("data-view"));
+  requestAnimationFrame(moveTabThumb);
 }
 $("planner-name").addEventListener("input", function () {
   state.name = $("planner-name").value;
-  document.title = (state.name || "My 2027") + " — Your Planner";
+  document.title = state.name && state.name !== "Your Planner" ? state.name + " — Your Planner" : "Your Planner — 2027";
   save();
 });
 
@@ -361,6 +377,11 @@ function playMyYear() {
   document.body.appendChild(overlay);
   var index = 0, timer = null;
   function show() {
+    [title, body].forEach(function (el) {
+      el.classList.remove("swap");
+      void el.offsetWidth;
+      el.classList.add("swap");
+    });
     title.textContent = slides[index].title;
     body.innerHTML = slides[index].body;
     fill.style.width = ((index + 1) / slides.length * 100) + "%";
@@ -476,6 +497,19 @@ function moveItem(arr, index, delta) {
   var tmp = arr[index]; arr[index] = arr[target]; arr[target] = tmp;
 }
 function itemActions(onUp, onDown, onEdit, onDelete, label) {
+  var tools = h("span", "row-tools");
+  var more = h("button", "icon-btn more-btn", "⋯");
+  more.type = "button";
+  more.setAttribute("aria-label", "More actions: " + label);
+  more.setAttribute("aria-expanded", "false");
+  more.addEventListener("click", function () {
+    var li = tools.closest("li");
+    if (li) {
+      var open = li.classList.toggle("show-actions");
+      more.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+  });
+  tools.appendChild(more);
   var wrap = h("span", "item-actions");
   [["↑", "Move up", onUp], ["↓", "Move down", onDown], ["Edit", "Edit", onEdit], ["×", "Delete", onDelete]]
     .forEach(function (spec) {
@@ -486,7 +520,11 @@ function itemActions(onUp, onDown, onEdit, onDelete, label) {
       btn.addEventListener("click", spec[2]);
       wrap.appendChild(btn);
     });
-  return wrap;
+  tools.appendChild(wrap);
+  return tools;
+}
+function rowDelete(onDelete, label) {
+  return itemActions(null, null, null, onDelete, label);
 }
 
 function habitStreaks(habit) {
@@ -531,6 +569,76 @@ function cardHead(title, count) {
   return head;
 }
 function categoryColor(cat) { return CATEGORY_COLORS[cat] || "#b79ca9"; }
+
+/* Thin line icons (Lucide-style, hand-drawn paths, one stroke weight). */
+var ICON_PATHS = {
+  activity: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5.5 9.5V21h13V9.5"/>',
+  dollar: '<path d="M12 2.5v19"/><path d="M17 6.8c-.9-1.1-2.7-1.7-5-1.7-2.9 0-4.7 1.4-4.7 3.4 0 4.7 9.6 2.5 9.6 6.9 0 2.1-2.1 3.4-4.9 3.4-2.5 0-4.6-.8-5.5-2"/>',
+  plane: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.8 18-3.7-7.5L3 9.8 21 3z"/>',
+  chart: '<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M21 20H3"/>',
+  waves: '<path d="M2.5 9c2.4-2.4 4.9-2.4 7.3 0s4.9 2.4 7.3 0 3.4-1.9 4.9-.6"/><path d="M2.5 15c2.4-2.4 4.9-2.4 7.3 0s4.9 2.4 7.3 0 3.4-1.9 4.9-.6"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3.5H6.5A2.5 2.5 0 0 0 4 6v13.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  briefcase: '<rect x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M9 7.5V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v1.5"/><path d="M3 13h18"/>',
+  moon: '<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a7 7 0 0 0 9.7 9.7z"/>',
+  user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.8 20.2c1.5-3.2 4.1-4.8 7.2-4.8s5.7 1.6 7.2 4.8"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/>',
+  heart: '<path d="M12 20.5S4 15.5 4 9.6A4.4 4.4 0 0 1 12 6a4.4 4.4 0 0 1 8 3.6c0 5.9-8 10.9-8 10.9z"/>'
+};
+var CATEGORY_ICONS = { Health: "activity", Family: "home", Money: "dollar", Travel: "plane",
+  "Fun and travel": "plane", Growth: "chart", "Calm mind": "waves", Work: "briefcase",
+  Learning: "book", Faith: "moon", Personal: "user", Custom: "star", Sleep: "moon" };
+function lineIcon(name, color, size) {
+  var span = h("span", "line-icon");
+  span.setAttribute("aria-hidden", "true");
+  if (color) span.style.color = color;
+  span.innerHTML = '<svg viewBox="0 0 24 24" width="' + (size || 17) + '" height="' + (size || 17) +
+    '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    (ICON_PATHS[name] || ICON_PATHS.star) + "</svg>";
+  return span;
+}
+function categoryIcon(cat, color, size) { return lineIcon(CATEGORY_ICONS[cat] || "star", color, size); }
+function reducedMotion() {
+  return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+function countUp(el) {
+  var target = parseFloat(el.getAttribute("data-countup"));
+  if (isNaN(target)) return;
+  var suffix = el.getAttribute("data-countup-suffix") || "";
+  var prefix = el.getAttribute("data-countup-prefix") || "";
+  if (reducedMotion() || target === 0) { el.textContent = prefix + target + suffix; return; }
+  var start = null, dur = 950;
+  function frame(ts) {
+    if (!start) start = ts;
+    var t = Math.min(1, (ts - start) / dur);
+    var eased = 1 - Math.pow(1 - t, 3);
+    el.textContent = prefix + Math.round(target * eased) + suffix;
+    if (t < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+function paintRange(range) {
+  var min = parseFloat(range.min) || 0, max = parseFloat(range.max) || 100;
+  var pct = max > min ? ((parseFloat(range.value) - min) / (max - min)) * 100 : 0;
+  range.style.setProperty("--fill", pct + "%");
+}
+var animateNextRender = true;
+function polishEnter(view) {
+  var root = $("view-" + view);
+  if (!root || !animateNextRender) return;
+  animateNextRender = false;
+  root.classList.remove("enter");
+  void root.offsetWidth;
+  root.classList.add("enter");
+  var cards = root.querySelectorAll(".card");
+  cards.forEach(function (card, i) {
+    card.style.setProperty("--i", String(Math.min(i, 14)));
+  });
+  root.querySelectorAll("[data-countup]").forEach(countUp);
+  setTimeout(function () { root.classList.remove("enter"); }, 1600);
+}
 function nextKeyDates() {
   var today = todayKey();
   return state.keyDates.filter(function (k) { return k.date >= today; })
@@ -549,6 +657,7 @@ function countdownCard(title, item, cream) {
   }
   var days = Math.round((parseKey(item.date) - parseKey(todayKey())) / 86400000);
   var led = h("span", "led" + (cream ? " cream" : ""), String(days));
+  led.setAttribute("data-countup", String(days));
   half.appendChild(led);
   half.appendChild(h("span", "led-unit", days === 1 ? "day" : "days"));
   half.appendChild(h("p", "countdown-title", item.label));
@@ -596,17 +705,12 @@ function renderToday() {
   /* Greeting header */
   var head = h("div", "page-head");
   var headLeft = h("div");
-  var displayName = (state.name || "").replace(/'s 2027$/, "").replace(/^My 2027$/, "");
+  var accountName = (typeof account !== "undefined" && account.user)
+    ? (account.user.display_name || account.user.displayName || account.user.name || "") : "";
+  var derivedName = (state.name || "").replace(/'s 2027$/, "");
+  if (derivedName === "Your Planner" || derivedName === "My 2027") derivedName = "";
+  var displayName = (state.settings.displayName || accountName || derivedName || "").trim().split(" ")[0];
   headLeft.appendChild(h("h1", "", greeting() + (displayName ? ", " + displayName : "")));
-  var intention = h("p", "intention");
-  var intentionInput = document.createElement("input");
-  intentionInput.type = "text";
-  intentionInput.value = state.intention;
-  intentionInput.setAttribute("aria-label", "Daily intention");
-  intentionInput.maxLength = 140;
-  intentionInput.addEventListener("input", function () { state.intention = intentionInput.value; save(); });
-  intention.appendChild(intentionInput);
-  headLeft.appendChild(intention);
   head.appendChild(headLeft);
   var headRight = h("div", "head-side");
   var upcoming = nextKeyDates()[0];
@@ -713,10 +817,19 @@ function renderToday() {
     timeInput.type = "time";
     timeInput.setAttribute("aria-label", "Optional start time");
     timeInput.style.flex = "0 1 104px";
+    timeInput.hidden = true;
+    var timeToggle = h("button", "icon-btn time-toggle", "◷");
+    timeToggle.type = "button";
+    timeToggle.setAttribute("aria-label", "Add a start time");
+    timeToggle.title = "Add a start time";
+    timeToggle.addEventListener("click", function () {
+      timeInput.hidden = !timeInput.hidden;
+      if (!timeInput.hidden) timeInput.focus();
+    });
     var addBtn = h("button", "round-add", "+");
     addBtn.type = "submit";
     addBtn.setAttribute("aria-label", "Add plan item");
-    form.appendChild(planInput); form.appendChild(catSelect); form.appendChild(timeInput); form.appendChild(addBtn);
+    form.appendChild(planInput); form.appendChild(catSelect); form.appendChild(timeToggle); form.appendChild(timeInput); form.appendChild(addBtn);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var text = planInput.value.trim();
@@ -732,7 +845,7 @@ function renderToday() {
     if (unfinished.length) {
       var carry = h("button", "btn btn-small", "Carry " + unfinished.length + " unfinished to tomorrow");
       carry.type = "button";
-      carry.style.marginTop = "12px";
+      carry.style.marginTop = "10px"; carry.className = "btn btn-small btn-ghost";
       carry.addEventListener("click", function () {
         var tomorrow = addDays(key, 1);
         if (!state.plan[tomorrow]) state.plan[tomorrow] = [];
@@ -765,6 +878,7 @@ function renderToday() {
     var col = h("div", "bar-col");
     var bar = h("div", "bar" + (entry.key === todayKey() ? " today-bar" : ""));
     bar.style.height = Math.max(8, entry.pct) + "%";
+    bar.style.setProperty("--d", (pcts.indexOf(entry) * 55) + "ms");
     bar.title = fmtDate(entry.key, { weekday: "short", day: "numeric", month: "short" }) + ": " + entry.pct + "%";
     col.appendChild(bar);
     col.appendChild(h("span", "bar-label", parseKey(entry.key).toLocaleDateString(undefined, { weekday: "narrow" })));
@@ -783,9 +897,13 @@ function renderToday() {
   arc.style.setProperty("--lived-deg", (livedPct * 3.6) + "deg");
   ring.appendChild(arc);
   orbWrap.appendChild(ring);
-  orbWrap.appendChild(h("div", "orb"));
+  var orb = h("div", "orb");
+  orb.appendChild(h("div", "orb-swirl"));
+  orbWrap.appendChild(orb);
   orbCard.appendChild(orbWrap);
   var pctEl = h("p", "orb-pct", livedPct + "%");
+  pctEl.setAttribute("data-countup", String(livedPct));
+  pctEl.setAttribute("data-countup-suffix", "%");
   pctEl.setAttribute("role", "progressbar");
   pctEl.setAttribute("aria-label", "Percent of today lived");
   pctEl.setAttribute("aria-valuemin", "0");
@@ -794,7 +912,7 @@ function renderToday() {
   orbCard.appendChild(pctEl);
   orbCard.appendChild(h("p", "orb-label", isToday ? "of today lived" : "of that day, lived"));
   if (isToday) {
-    orbCard.appendChild(h("p", "orb-sub", ((86400 - seconds) / 3600).toFixed(1) + " hours remaining · " + doneCount + " of " + planItems.length + " plan items done"));
+    orbCard.appendChild(h("p", "orb-sub visually-hidden", ((86400 - seconds) / 3600).toFixed(1) + " hours remaining · " + doneCount + " of " + planItems.length + " plan items done"));
   }
   colMid.appendChild(orbCard);
 
@@ -807,9 +925,17 @@ function renderToday() {
     var waterVal = state.water[key] || 0;
     var step = unit === "ml" ? 250 : 1;
     var target = unit === "ml" ? state.settings.waterTarget * 250 : state.settings.waterTarget;
-    var metric = h("div", "big-metric", String(waterVal));
-    metric.appendChild(h("span", "unit", unit === "ml" ? "ml" : (waterVal === 1 ? "glass" : "glasses")));
-    waterHalf.appendChild(metric);
+    var metricRow = h("div", "metric-row");
+    var glass = h("span", "glass");
+    glass.setAttribute("aria-hidden", "true");
+    var glassFill = h("span", "glass-fill");
+    glassFill.style.height = Math.min(100, target ? (waterVal / target) * 100 : 0) + "%";
+    glass.appendChild(glassFill);
+    metricRow.appendChild(glass);
+    var metric = h("div", "big-metric", waterVal + "/" + target);
+    metric.appendChild(h("span", "unit", unit === "ml" ? "ml" : "glasses"));
+    metricRow.appendChild(metric);
+    waterHalf.appendChild(metricRow);
     waterHalf.appendChild(h("p", "metric-sub", "Target " + target + " " + unit + " a day"));
     var wCounter = h("div", "counter");
     var wMinus = h("button", "", "−"); wMinus.type = "button";
@@ -825,9 +951,17 @@ function renderToday() {
     var moveHalf = h("div", "split-half");
     moveHalf.appendChild(h("h2", "", "Move"));
     var moveVal = state.movement[key] || 0;
+    var moveRow = h("div", "metric-row");
+    var ringWrap = h("span", "move-ring");
+    ringWrap.setAttribute("aria-hidden", "true");
+    var ringPct = Math.min(1, moveVal / 60);
+    ringWrap.innerHTML = '<svg viewBox="0 0 36 36" width="34" height="34"><circle cx="18" cy="18" r="15.5" fill="none" stroke="rgba(247,134,88,0.22)" stroke-width="3.5"/><circle class="move-ring-arc" cx="18" cy="18" r="15.5" fill="none" stroke="#f78658" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="' +
+      (ringPct * 97.4).toFixed(1) + ' 97.4" transform="rotate(-90 18 18)"/></svg>';
+    moveRow.appendChild(ringWrap);
     var moveMetric = h("div", "big-metric", String(moveVal));
-    moveMetric.appendChild(h("span", "unit", "minutes"));
-    moveHalf.appendChild(moveMetric);
+    moveMetric.appendChild(h("span", "unit", "min"));
+    moveRow.appendChild(moveMetric);
+    moveHalf.appendChild(moveRow);
     moveHalf.appendChild(h("p", "metric-sub", (state.movementType[key] || "Movement") + " today"));
     var movePills = h("div", "pill-row");
     var plus10 = h("button", "btn btn-primary btn-small", "+10");
@@ -849,7 +983,7 @@ function renderToday() {
     sleepHalf.appendChild(h("h2", "", "Sleep"));
     var sleepVal = state.sleep[key];
     var sleepMetric = h("div", "big-metric", sleepVal === undefined ? "—" : String(sleepVal));
-    sleepMetric.appendChild(h("span", "unit", "hours"));
+    sleepMetric.appendChild(h("span", "unit", "h"));
     sleepHalf.appendChild(sleepMetric);
     var sleepVals = [];
     for (var si = 6; si >= 0; si--) {
@@ -857,7 +991,7 @@ function renderToday() {
       if (state.sleep[sk] !== undefined) sleepVals.push(state.sleep[sk]);
     }
     var sleepAvg = sleepVals.length ? (sleepVals.reduce(function (a, b) { return a + b; }, 0) / sleepVals.length).toFixed(1) : null;
-    sleepHalf.appendChild(h("p", "metric-sub", sleepAvg ? "7-day average " + sleepAvg + "h" : "Log last night's sleep"));
+    sleepHalf.appendChild(h("p", "metric-sub", sleepAvg ? "average " + sleepAvg + "h" : "Log last night's sleep"));
     var tiny = h("div", "tiny-bars");
     for (var ti = 6; ti >= 0; ti--) {
       var tk = addDays(todayKey(), -ti);
@@ -893,6 +1027,7 @@ function renderToday() {
           btn.type = "button";
           btn.setAttribute("role", "radio");
           btn.setAttribute("aria-checked", current === value ? "true" : "false");
+          if (value <= current) btn.className = "on";
           btn.setAttribute("aria-label", labelText + " " + value + " of 5");
           btn.addEventListener("click", function () { onPick(value); });
           group.appendChild(btn);
@@ -908,7 +1043,7 @@ function renderToday() {
     checkHalf.appendChild(barRating("Energy", parseInt(state.energy[key], 10) || 0, function (v) {
       state.energy[key] = String(v); save(); renderToday();
     }, "Energy from 1 to 5"));
-    checkHalf.appendChild(h("p", "metric-sub", state.mood[key] ? "Feeling " + state.mood[key].toLowerCase() + " today" : "Tap a bar to check in"));
+    checkHalf.appendChild(h("p", "metric-sub visually-hidden", state.mood[key] ? "Feeling " + state.mood[key].toLowerCase() + " today" : "Tap a bar to check in"));
     sc.appendChild(checkHalf);
     colMid.appendChild(sc);
   }
@@ -919,9 +1054,9 @@ function renderToday() {
     var top3Done = top3Items.filter(function (i) { return i.done; }).length;
     var topCard = h("div", "card");
     topCard.appendChild(cardHead("Top 3", top3Done + " of " + top3Items.length));
-    var focusBox = h("div", "focus-box");
-    var focusLabel = h("label", "", "Top priority of the day");
-    focusLabel.htmlFor = "focus-input";
+    var focusBox = h("details", "focus-box");
+    var focusLabel = h("summary", "", "Top priority of the day");
+    focusLabel.title = "Edit the top priority";
     var focusInput = document.createElement("input");
     focusInput.id = "focus-input";
     focusInput.type = "text";
@@ -931,31 +1066,37 @@ function renderToday() {
     focusInput.addEventListener("input", function () { state.focus[key] = focusInput.value; save(); });
     focusBox.appendChild(focusLabel);
     focusBox.appendChild(focusInput);
-    topCard.appendChild(focusBox);
     var tlist = h("ul", "checklist");
     if (!top3Items.length) tlist.appendChild(h("li", "empty-note", "Pick up to three things that would make today a win."));
-    top3Items.forEach(function (item) {
+    top3Items.forEach(function (item, itemIndex) {
       var li = h("li");
       var label = h("label", item.done ? "done" : "");
       var box = document.createElement("input");
       box.type = "checkbox"; box.checked = !!item.done;
+      box.style.setProperty("--check-color", ["#f02d7d", "#f78658", "#ffc24b"][itemIndex % 3]);
       box.addEventListener("change", function () { item.done = box.checked; save(); renderToday(); });
       label.appendChild(box);
       label.appendChild(h("span", "item-text", item.text));
       li.appendChild(label);
-      var del = h("button", "icon-btn", "×");
-      del.type = "button";
-      del.setAttribute("aria-label", "Remove from Top 3: " + item.text);
-      del.addEventListener("click", function () {
+      li.appendChild(rowDelete(function () {
         state.top3[key] = top3Items.filter(function (i) { return i.id !== item.id; });
         save(); renderToday();
-      });
-      li.appendChild(del);
+      }, item.text));
       tlist.appendChild(li);
     });
     topCard.appendChild(tlist);
+    topCard.appendChild(focusBox);
     if (top3Items.length < 3) {
+      var tToggle = h("button", "btn btn-small btn-ghost", "+ Add to Top 3");
+      tToggle.type = "button";
       var tform = h("form", "add-form");
+      tform.hidden = true;
+      tToggle.addEventListener("click", function () {
+        tform.hidden = !tform.hidden;
+        tToggle.hidden = !tform.hidden;
+        if (!tform.hidden) tform.querySelector("input").focus();
+      });
+      topCard.appendChild(tToggle);
       var tinput = textInput("", "", "Add to Top 3…");
       tinput.maxLength = 100;
       tinput.setAttribute("aria-label", "Add a Top 3 item");
@@ -1002,13 +1143,14 @@ function renderToday() {
       li.appendChild(label);
       var streaks = habitStreaks(habit);
       var dots = h("span", "streak-dots");
+      dots.style.setProperty("--dot-color", categoryColor(habit.category));
       dots.setAttribute("aria-hidden", "true");
       for (var di = 6; di >= 0; di--) {
         var dk = addDays(todayKey(), -di);
         dots.appendChild(h("span", state.habitLog[dk] && state.habitLog[dk][habit.id] ? "on" : ""));
       }
       li.appendChild(dots);
-      li.appendChild(h("span", "streak-count", streaks.current + "d"));
+      li.appendChild(h("span", "streak-count", String(streaks.current)));
       li.appendChild(itemActions(
         function () { moveItem(state.habits, index, -1); save(); renderToday(); },
         function () { moveItem(state.habits, index, 1); save(); renderToday(); },
@@ -1025,7 +1167,8 @@ function renderToday() {
       var monthPct = habitCompletion(habit, monthStart, todayKey());
       var yearPctH = habitCompletion(habit, YEAR + "-01-01", todayKey() < YEAR + "-01-01" ? YEAR + "-01-01" : todayKey());
       var details = h("details", "habit-details");
-      details.appendChild(h("summary", "", "Streak " + streaks.current + " · best " + streaks.best +
+      details.appendChild(h("summary", "", "Streak & history"));
+      details.appendChild(h("p", "habit-meta", "Streak " + streaks.current + " · best " + streaks.best +
         " · week " + weekPct + "% · month " + monthPct + "% · year " + yearPctH + "%"));
       var heat = h("div", "heatmap");
       heat.setAttribute("aria-label", "Last 70 days for " + habit.text + ": " + streaks.current + " day current streak");
@@ -1043,7 +1186,16 @@ function renderToday() {
       hlist.appendChild(li);
     });
     habitCard.appendChild(hlist);
+    var hToggle = h("button", "btn btn-small btn-ghost", "+ Add habit");
+    hToggle.type = "button";
     var hform = h("form", "add-form");
+    hform.hidden = true;
+    hToggle.addEventListener("click", function () {
+      hform.hidden = !hform.hidden;
+      hToggle.hidden = !hform.hidden;
+      if (!hform.hidden) hform.querySelector("input").focus();
+    });
+    habitCard.appendChild(hToggle);
     hform.style.flexWrap = "wrap";
     var habitInput = textInput("", "", "Add a habit…");
     habitInput.maxLength = 80;
@@ -1109,6 +1261,16 @@ function renderToday() {
   lineInput.addEventListener("input", function () { state.gratitude[key] = lineInput.value; save(); });
   lineCard.appendChild(lineInput);
   lineCard.appendChild(h("p", "metric-sub", "Gratitude, a win, a small moment — one honest line."));
+  var intention = h("p", "intention");
+  var intentionInput = document.createElement("input");
+  intentionInput.type = "text";
+  intentionInput.value = state.intention;
+  intentionInput.placeholder = "Daily intention…";
+  intentionInput.setAttribute("aria-label", "Daily intention");
+  intentionInput.maxLength = 140;
+  intentionInput.addEventListener("input", function () { state.intention = intentionInput.value; save(); });
+  intention.appendChild(intentionInput);
+  lineCard.appendChild(intention);
   bottom.appendChild(lineCard);
 
   var headCard = h("div", "card");
@@ -1252,14 +1414,10 @@ function renderToday() {
       var li = h("li");
       li.appendChild(h("span", "", win));
       li.style.justifyContent = "space-between";
-      var del = h("button", "icon-btn", "×");
-      del.type = "button";
-      del.setAttribute("aria-label", "Delete win: " + win);
-      del.addEventListener("click", function () {
+      li.appendChild(rowDelete(function () {
         state.wins[key] = wins.filter(function (_, j) { return j !== i; });
         save(); renderToday();
-      });
-      li.appendChild(del);
+      }, win));
       winList.appendChild(li);
     });
     journal.appendChild(winList);
@@ -1397,7 +1555,7 @@ function renderWeek() {
     var card = h("div", "card stat-card");
     card.appendChild(h("span", "stat-label", pair[0]));
     card.appendChild(h("span", "stat-value", pair[1]));
-    card.appendChild(h("span", "stat-sub", pair[2]));
+    card.title = pair[2];
     stats.appendChild(card);
   });
   root.appendChild(stats);
@@ -1588,15 +1746,17 @@ function renderYear() {
 
   var stats = h("div", "stat-cards");
   var bigCard = h("div", "card stat-card");
-  bigCard.appendChild(h("span", "stat-label", "One big thing"));
   if (bigThing) {
+    bigCard.appendChild(h("span", "stat-label", "One big thing, " +
+      fmtDate(bigThing.date, { day: "numeric", month: "short" })));
     bigCard.appendChild(h("span", "stat-value", bigThing.label));
     var inDays = Math.round((parseKey(bigThing.date) - parseKey(today)) / 86400000);
-    bigCard.appendChild(h("span", "stat-sub", fmtDate(bigThing.date, { weekday: "short", day: "numeric", month: "long" }) +
-      (inDays === 0 ? " · today" : " · in " + inDays + (inDays === 1 ? " day" : " days"))));
+    bigCard.title = fmtDate(bigThing.date, { weekday: "short", day: "numeric", month: "long" }) +
+      (inDays === 0 ? " · today" : " · in " + inDays + (inDays === 1 ? " day" : " days"));
   } else {
+    bigCard.appendChild(h("span", "stat-label", "One big thing"));
     bigCard.appendChild(h("span", "stat-value", "Not set yet"));
-    bigCard.appendChild(h("span", "stat-sub", "Add a key date below — the one that scares you a little."));
+    bigCard.title = "Add a key date below — the one that scares you a little.";
   }
   stats.appendChild(bigCard);
   [
@@ -1606,8 +1766,10 @@ function renderYear() {
   ].forEach(function (pair) {
     var card = h("div", "card stat-card");
     card.appendChild(h("span", "stat-label", pair[0]));
-    card.appendChild(h("span", "stat-value", pair[1]));
-    card.appendChild(h("span", "stat-sub", pair[2]));
+    var valueEl = h("span", "stat-value", pair[1]);
+    if (/^\d+$/.test(pair[1])) valueEl.setAttribute("data-countup", pair[1]);
+    card.appendChild(valueEl);
+    card.title = pair[2];
     stats.appendChild(card);
   });
   root.appendChild(stats);
@@ -1625,9 +1787,7 @@ function renderYear() {
   [["Health", "#f02d7d"], ["Family", "#f78658"], ["Money", "#ffc24b"], ["Fun and travel", "#af8cf1"], ["Growth", "#f395c5"], ["Calm mind", "#7c8cf8"]]
     .forEach(function (pair) {
       var item = h("span", "legend-item");
-      var dot = h("span", "dot");
-      dot.style.background = pair[1];
-      item.appendChild(dot);
+      item.appendChild(categoryIcon(pair[0], pair[1], 16));
       item.appendChild(document.createTextNode(pair[0]));
       legend.appendChild(item);
     });
@@ -1668,6 +1828,7 @@ function renderYear() {
         var label = fmtDate(key);
         if (keyMap[key]) label += " — " + keyMap[key].label;
         if (shown[key]) label += " (showed up)";
+        cell.style.setProperty("--d", Math.min(620, (dateObj.getMonth() * 31 + dateObj.getDate()) * 1.7) + "ms");
         cell.title = label;
         cell.setAttribute("aria-label", label + ". Open this day.");
         cell.addEventListener("click", function () {
@@ -1681,15 +1842,8 @@ function renderYear() {
   }
   wrap.appendChild(grid);
   gridCard.appendChild(wrap);
-  var legend2 = h("ul", "legend");
-  [["swatch-today", "Today"], ["swatch-shown", "Showed up (deeper = more done)"], ["swatch-key", "Key date — filled with its category colour"]]
-    .forEach(function (pair) {
-      var li = h("li");
-      li.appendChild(h("span", "swatch " + pair[0]));
-      li.appendChild(document.createTextNode(pair[1]));
-      legend2.appendChild(li);
-    });
-  gridCard.appendChild(legend2);
+  gridCard.appendChild(h("p", "visually-hidden",
+    "White outline: today or your one big thing. Filled cells are key dates in their category colour. Deeper pink means you showed up more that day."));
   root.appendChild(gridCard);
 
   /* Quarters + totals */
@@ -1819,7 +1973,7 @@ function renderGoals() {
   var addGoal = h("button", "btn", "+ New goal");
   addGoal.type = "button";
   addGoal.addEventListener("click", function () {
-    state.goals.push({ id: uid(), area: "Custom", title: "", why: "", targetDate: "", progress: 0, catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] });
+    state.goals.push({ id: uid(), area: "Custom", title: "", why: "", targetDate: "", progress: 0, metricCurrent: "", metricTarget: "", metricUnit: "", catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] });
     save(); renderGoals();
   });
   head.appendChild(addGoal);
@@ -1830,7 +1984,8 @@ function renderGoals() {
     var card = h("div", "card goal-card");
     var goalColor = categoryColor(goal.area);
     var ghead = h("div", "goal-head");
-    var icon = h("span", "goal-icon", (goal.area || "G").charAt(0).toUpperCase());
+    var icon = h("span", "goal-icon");
+    icon.appendChild(categoryIcon(goal.area, goalColor, 20));
     icon.style.setProperty("--goal-color", goalColor);
     icon.setAttribute("aria-hidden", "true");
     ghead.appendChild(icon);
@@ -1844,21 +1999,32 @@ function renderGoals() {
     }
     card.appendChild(h("p", "goal-title-display", goal.title || "Name this goal below"));
     if (goal.why) card.appendChild(h("p", "goal-why-display", goal.why));
-    var metric = h("div", "goal-metric", String(goal.progress || 0));
-    metric.appendChild(h("span", "unit", "% there"));
+    var metricTarget = parseFloat(goal.metricTarget);
+    var metricCurrent = parseFloat(goal.metricCurrent) || 0;
+    var hasMetric = !isNaN(metricTarget) && metricTarget > 0;
+    var metricPct = hasMetric ? Math.min(100, Math.round(metricCurrent / metricTarget * 100)) : (goal.progress || 0);
+    var metric = h("div", "goal-metric", hasMetric ? metricCurrent.toLocaleString() + " / " + metricTarget.toLocaleString() : String(goal.progress || 0));
+    metric.appendChild(h("span", "unit", hasMetric ? (goal.metricUnit || "") : "% there"));
     card.appendChild(metric);
     var bar = h("div", "progress");
     bar.style.marginTop = "10px";
     bar.setAttribute("role", "progressbar");
     bar.setAttribute("aria-label", (goal.title || goal.area) + " progress");
     bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
-    bar.setAttribute("aria-valuenow", String(goal.progress || 0));
+    bar.setAttribute("aria-valuenow", String(metricPct));
     var barFill = h("div", "progress-fill");
-    barFill.style.width = (goal.progress || 0) + "%";
+    barFill.style.width = metricPct + "%";
     barFill.style.background = "linear-gradient(92deg, " + goalColor + ", var(--accent2, var(--accent)))";
     bar.appendChild(barFill);
     card.appendChild(bar);
     var footParts = [];
+    if (hasMetric) {
+      var remaining = Math.max(0, metricTarget - metricCurrent);
+      var weeksLeft = goal.targetDate
+        ? Math.max(1, Math.round((parseKey(goal.targetDate) - parseKey(todayKey())) / 604800000)) : 52;
+      footParts.push(remaining.toLocaleString() + (goal.metricUnit ? " " + goal.metricUnit : "") + " to go");
+      footParts.push("about " + Math.max(1, Math.round(remaining / weeksLeft)).toLocaleString() + " a week");
+    }
     if (goal.targetDate) {
       var daysLeft = Math.round((parseKey(goal.targetDate) - parseKey(todayKey())) / 86400000);
       footParts.push(daysLeft > 0 ? daysLeft + (daysLeft === 1 ? " day" : " days") + " remaining"
@@ -1875,7 +2041,7 @@ function renderGoals() {
     }
     card.appendChild(foot);
 
-    card.appendChild(h("label", "", "Milestones"));
+    
     var msList = h("ul", "milestone-list");
     goal.milestones = goal.milestones || [];
     if (!goal.milestones.length) msList.appendChild(h("li", "empty-note", "No milestones yet."));
@@ -1890,18 +2056,23 @@ function renderGoals() {
       label.appendChild(box);
       label.appendChild(h("span", "", ms.text + (ms.date ? " — " + fmtDate(ms.date, { day: "numeric", month: "short" }) : "")));
       li.appendChild(label);
-      var del = h("button", "icon-btn", "×");
-      del.type = "button";
-      del.setAttribute("aria-label", "Delete milestone: " + ms.text);
-      del.addEventListener("click", function () {
+      li.appendChild(rowDelete(function () {
         goal.milestones = goal.milestones.filter(function (x) { return x.id !== ms.id; });
         save(); renderGoals();
-      });
-      li.appendChild(del);
+      }, ms.text));
       msList.appendChild(li);
     });
     card.appendChild(msList);
+    var msToggle = h("button", "btn btn-small btn-ghost", "+ Add milestone");
+    msToggle.type = "button";
     var msForm = h("form", "add-form add-form-wide");
+    msForm.hidden = true;
+    msToggle.addEventListener("click", function () {
+      msForm.hidden = !msForm.hidden;
+      msToggle.hidden = !msForm.hidden;
+      if (!msForm.hidden) msForm.querySelector("input").focus();
+    });
+    card.appendChild(msToggle);
     var msText = textInput("", "", "Milestone…");
     msText.setAttribute("aria-label", "Milestone text");
     var msDate = document.createElement("input");
@@ -1980,6 +2151,37 @@ function renderGoals() {
     row.appendChild(num);
     row.appendChild(h("span", "goal-progress-value", "%"));
     edit.appendChild(row);
+    paintRange(range);
+    range.addEventListener("input", function () { paintRange(range); });
+
+    var metricGrid = h("div", "form-grid");
+    metricGrid.style.marginTop = "12px";
+    var curInput = document.createElement("input");
+    curInput.type = "number"; curInput.min = "0"; curInput.step = "any";
+    curInput.id = "goal-metric-current-" + index;
+    curInput.value = goal.metricCurrent === undefined ? "" : goal.metricCurrent;
+    var tgtInput = document.createElement("input");
+    tgtInput.type = "number"; tgtInput.min = "0"; tgtInput.step = "any";
+    tgtInput.id = "goal-metric-target-" + index;
+    tgtInput.value = goal.metricTarget === undefined ? "" : goal.metricTarget;
+    var unitInput = textInput("goal-metric-unit-" + index, goal.metricUnit || "", "e.g. training runs");
+    function syncMetric() {
+      goal.metricCurrent = curInput.value;
+      goal.metricTarget = tgtInput.value;
+      goal.metricUnit = unitInput.value;
+      var t = parseFloat(tgtInput.value), c = parseFloat(curInput.value) || 0;
+      if (!isNaN(t) && t > 0) goal.progress = Math.min(100, Math.max(0, Math.round(c / t * 100)));
+      save();
+    }
+    [curInput, tgtInput, unitInput].forEach(function (input) {
+      input.addEventListener("input", syncMetric);
+      input.addEventListener("change", renderGoals);
+    });
+    metricGrid.appendChild(field("Current", curInput));
+    metricGrid.appendChild(field("Target", tgtInput));
+    metricGrid.appendChild(field("Unit", unitInput));
+    edit.appendChild(metricGrid);
+    edit.appendChild(h("p", "habit-meta", "Optional: set current and target to show \"42 / 120 training runs\" instead of a percent."));
 
     var status = selectInput("goal-status-" + index, [
       { value: "active", label: "Active" }, { value: "paused", label: "Paused" },
@@ -2037,7 +2239,7 @@ function renderGoals() {
   mHead.style.margin = "0 0 14px";
   var mLeft = h("div");
   mLeft.appendChild(h("h2", "", "2027, month by month"));
-  mLeft.appendChild(h("p", "head-sub", "One focus a month beats twelve at once. Tap a month to set its focus."));
+  mLeft.appendChild(h("p", "head-sub", "One focus a month beats twelve at once."));
   mHead.appendChild(mLeft);
   var savePlan = h("button", "btn", "Save plan");
   savePlan.type = "button";
@@ -2085,7 +2287,8 @@ var PRESETS = {
   recovery: { sleep: 63, work: 25, chores: 5, health: 10, family: 14, growth: 4, fun: 10, money: 2, calm: 14 },
   family: { sleep: 56, work: 35, chores: 10, health: 6, family: 25, growth: 4, fun: 10, money: 3, calm: 7 }
 };
-var balancePeriod = "week"; // week | month | year (display scale; sliders stay weekly)
+var balancePeriod = "week";
+var pieSegments = []; // week | month | year (display scale; sliders stay weekly)
 function pieSlice(cx, cy, r, startAngle, endAngle) {
   var x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
   var x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
@@ -2143,6 +2346,7 @@ function renderBalance() {
     return a.label + " " + (source[a.key] || 0) + " hours";
   }).join(", ") + ". " + Math.abs(spare) + " hours " + (spare >= 0 ? "spare" : "over") + ".");
   var angle = -Math.PI / 2;
+  pieSegments = [];
   if (total > 0) {
     state.areas.forEach(function (area) {
       var hours = source[area.key] || 0;
@@ -2159,6 +2363,9 @@ function renderBalance() {
         path.setAttribute("fill", area.color);
         path.setAttribute("stroke", "var(--surface)");
         path.setAttribute("stroke-width", "2");
+        path.setAttribute("class", "pie-seg");
+        path.style.setProperty("--d", (pieSegments.length * 70) + "ms");
+        pieSegments.push({ key: area.key, el: path, start: angle, sweep: sweep });
         svg.appendChild(path);
       }
       angle += sweep;
@@ -2166,7 +2373,10 @@ function renderBalance() {
   }
   pieWrap.appendChild(svg);
   var pieCenter = h("div", "pie-center");
-  pieCenter.appendChild(h("span", "pie-total", periodTotal + "h"));
+  var pieTotal = h("span", "pie-total", periodTotal + "h");
+  pieTotal.setAttribute("data-countup", String(periodTotal));
+  pieTotal.setAttribute("data-countup-suffix", "h");
+  pieCenter.appendChild(pieTotal);
   pieCenter.appendChild(h("span", "pie-sub", "in a " + balancePeriod));
   pieWrap.appendChild(pieCenter);
   flex.appendChild(pieWrap);
@@ -2181,16 +2391,33 @@ function renderBalance() {
     var dot = h("span", "dot");
     dot.style.background = area.color;
     label.appendChild(dot);
-    label.appendChild(document.createTextNode(area.label + (area.fixed ? " (fixed)" : "")));
-    var outWrap = h("span");
+    label.appendChild(document.createTextNode(area.label));
+    if (area.fixed) {
+      var lock = lineIcon("lock", "var(--muted)", 13);
+      lock.title = "Fixed hours";
+      label.appendChild(lock);
+    }
+    var outWrap = h("span", "balance-out");
     var num = document.createElement("input");
     num.type = "number"; num.min = "0"; num.max = "120";
     num.value = source[area.key] || 0;
+    num.hidden = true;
     num.setAttribute("aria-label", area.label + " hours per week");
-    var out = h("output", "", scaled(source[area.key] || 0) + "h");
+    var out = h("button", "hours-btn", scaled(source[area.key] || 0) + "h");
+    out.type = "button";
+    out.title = "Tap to type exact hours per week";
+    out.setAttribute("aria-label", area.label + ": " + scaled(source[area.key] || 0) +
+      " hours per " + balancePeriod + ". Tap to edit weekly hours.");
+    out.addEventListener("click", function () {
+      out.hidden = true;
+      num.hidden = false;
+      num.focus();
+      num.select();
+    });
+    num.addEventListener("blur", function () { renderBalance(); });
+    num.addEventListener("keydown", function (e) { if (e.key === "Enter") num.blur(); });
+    outWrap.appendChild(out);
     outWrap.appendChild(num);
-    outWrap.appendChild(document.createTextNode(balancePeriod === "week" ? " h" : " h/wk · "));
-    if (balancePeriod !== "week") outWrap.appendChild(out);
     rowHead.appendChild(label);
     rowHead.appendChild(outWrap);
     var range = document.createElement("input");
@@ -2202,6 +2429,7 @@ function renderBalance() {
       source[area.key] = parseInt(range.value, 10);
       num.value = source[area.key];
       out.textContent = scaled(source[area.key]) + "h";
+      paintRange(range);
       save(); renderBalanceSoft();
     });
     range.addEventListener("change", renderBalance);
@@ -2209,13 +2437,15 @@ function renderBalance() {
       source[area.key] = Math.min(120, Math.max(0, parseInt(num.value, 10) || 0));
       range.value = Math.min(80, source[area.key]);
       out.textContent = scaled(source[area.key]) + "h";
+      paintRange(range);
       save(); renderBalanceSoft();
     });
     num.addEventListener("change", renderBalance);
+    paintRange(range);
     row.appendChild(rowHead);
     row.appendChild(range);
     if (!area.fixed && DEFAULT_AREAS.every(function (a) { return a.key !== area.key; })) {
-      var del = h("button", "icon-btn", "Remove area");
+      var del = h("button", "icon-btn remove-area", "Remove area");
       del.type = "button";
       del.addEventListener("click", function () {
         state.areas = state.areas.filter(function (a) { return a.key !== area.key; });
@@ -2227,8 +2457,18 @@ function renderBalance() {
     }
     sliders.appendChild(row);
   });
+  var areaToggle = h("button", "btn btn-small btn-ghost", "+ Add life area");
+  areaToggle.type = "button";
+  areaToggle.style.marginTop = "10px";
   var addForm = h("form", "add-form");
   addForm.style.marginTop = "12px";
+  addForm.hidden = true;
+  areaToggle.addEventListener("click", function () {
+    addForm.hidden = !addForm.hidden;
+    areaToggle.hidden = !addForm.hidden;
+    if (!addForm.hidden) addForm.querySelector("input").focus();
+  });
+  sliders.appendChild(areaToggle);
   var areaInput = textInput("", "", "Add a custom life area…");
   areaInput.setAttribute("aria-label", "Custom life area name");
   var addBtn = h("button", "", "Add"); addBtn.type = "submit";
@@ -2276,22 +2516,21 @@ function renderBalance() {
   var side = h("div", "balance-side");
   var check = h("div", "card");
   check.appendChild(h("h2", "", "Balance check"));
-  var verdicts = [];
-  var sleepH = source.sleep || 0, workH = source.work || 0;
-  verdicts.push({ color: "#7c8cf8", label: "Sleep", text: sleepH >= 56 ? sleepH + "h — a full night's worth, protected." : sleepH >= 49 ? sleepH + "h — a little light. Guard the edges." : sleepH + "h — too little. Everything else pays for this." });
-  verdicts.push({ color: "#f78658", label: "Work", text: workH <= 40 ? workH + "h — inside a standard week." : workH <= 50 ? workH + "h — a push week. Make sure it ends." : workH + "h — this is crowding out the rest of life." });
-  var joy = (source.family || 0) + (source.fun || 0) + (source.calm || 0);
-  verdicts.push({ color: "#f395c5", label: "Family, fun & calm", text: joy >= 21 ? joy + "h — life is visibly in the week." : joy >= 12 ? joy + "h — present, but thin." : joy + "h — barely there. The week is all duty." });
-  verdicts.push({ color: "#ffc24b", label: "Spare", text: spare > 30 ? spare + "h unclaimed — give some of it a job." : spare >= 0 ? spare + "h to spare — room to breathe." : Math.abs(spare) + "h over — trim before the week trims you." });
-  verdicts.forEach(function (v) {
+  var checkRows = [
+    ["Health", "health", "#f02d7d", function (v) { return v < 5 ? "A little light" : v <= 9 ? "Healthy" : "Strong"; }],
+    ["Family", "family", "#f395c5", function (v) { return v < 7 ? "A little light" : "Healthy"; }],
+    ["Money", "money", "#ffc24b", function (v) { return v < 2 ? "A little light" : v <= 6 ? "On track" : "Heavy"; }],
+    ["Fun and travel", "fun", "#af8cf1", function (v) { return v < 4 ? "Book something" : "Healthy"; }],
+    ["Growth", "growth", "#ffc24b", function (v) { return v < 3 ? "A little light" : "Steady"; }],
+    ["Calm mind", "calm", "#7c8cf8", function (v) { return v < 4 ? "Protect it" : "Protected"; }]
+  ];
+  checkRows.forEach(function (spec) {
+    var hours = source[spec[1]] || 0;
     var row = h("div", "check-verdict");
-    var dot = h("span", "cv-dot");
-    dot.style.background = v.color;
-    row.appendChild(dot);
-    var text = h("div");
-    text.appendChild(h("div", "cv-label", v.label));
-    text.appendChild(h("div", "cv-text", v.text));
-    row.appendChild(text);
+    row.title = spec[0] + ": " + hours + "h a week";
+    row.appendChild(categoryIcon(spec[0], spec[2], 17));
+    row.appendChild(h("span", "cv-label", spec[0]));
+    row.appendChild(h("span", "cv-verdict", spec[3](hours)));
     check.appendChild(row);
   });
   side.appendChild(check);
@@ -2304,25 +2543,48 @@ function renderBalance() {
     var diff = (state.idealBalance[a.key] || 0) - (state.balance[a.key] || 0);
     if (diff > gap) { gap = diff; gapArea = a; }
   });
+  function areaByKey(k) { return state.areas.filter(function (a) { return a.key === k; })[0]; }
+  function shiftCard(text, applyFn, btnText) {
+    shift.appendChild(h("p", "habit-meta", text));
+    var apply = h("button", "btn btn-primary", btnText || "Apply this shift");
+    apply.type = "button";
+    apply.addEventListener("click", applyFn);
+    shift.appendChild(apply);
+  }
   var donor = null, donorHours = 0;
   state.areas.forEach(function (a) {
     if (gapArea && a.key === gapArea.key) return;
     if ((state.balance[a.key] || 0) > donorHours && a.key !== "sleep") { donorHours = state.balance[a.key]; donor = a; }
   });
   if (gapArea && donor && donorHours > 1) {
-    shift.appendChild(h("p", "habit-meta",
-      gapArea.label + " is " + gap + "h below your ideal week. Move 1 hour from " + donor.label +
-      " to " + gapArea.label + " — small enough to actually happen."));
-    var apply = h("button", "btn btn-primary", "Apply this shift");
-    apply.type = "button";
-    apply.addEventListener("click", function () {
+    shiftCard(gapArea.label + " is " + gap + "h below your ideal week. Move 1 hour from " + donor.label +
+      " to " + gapArea.label + " — small enough to actually happen.", function () {
       state.balance[donor.key] = Math.max(0, (state.balance[donor.key] || 0) - 1);
       state.balance[gapArea.key] = (state.balance[gapArea.key] || 0) + 1;
       save(); renderBalance();
     });
-    shift.appendChild(apply);
+  } else if ((state.balance.health || 0) < 7 && (state.balance.work || 0) > 2 && areaByKey("health") && areaByKey("work")) {
+    shiftCard("Move 2 hours from Work to Health this week. Future you says thanks.", function () {
+      var move = Math.min(2, Math.max(0, (state.balance.work || 0) - 1));
+      state.balance.work -= move;
+      state.balance.health = (state.balance.health || 0) + move;
+      save(); renderBalance();
+    });
+  } else if ((state.balance.fun || 0) < 7 && (state.balance.work || 0) > 2 && areaByKey("fun") && areaByKey("work")) {
+    shiftCard("Move 2 hours from Work to Fun and travel this week. Book something small.", function () {
+      var move = Math.min(2, Math.max(0, (state.balance.work || 0) - 1));
+      state.balance.work -= move;
+      state.balance.fun = (state.balance.fun || 0) + move;
+      save(); renderBalance();
+    });
+  } else if (spare >= 2 && areaByKey("growth")) {
+    shiftCard("You have " + spare + "h unplanned. Give 2 of them to Growth this week.", function () {
+      state.balance.growth = (state.balance.growth || 0) + 2;
+      save(); renderBalance();
+    });
   } else {
-    shift.appendChild(h("p", "habit-meta", "Your actual week already matches your ideal. Design an ideal week below and this card will suggest the smallest step toward it."));
+    shiftCard("Your week is in good shape. Design an ideal week and this card will suggest the smallest step toward it.",
+      function () { balanceMode = "ideal"; renderBalance(); }, "Design ideal week");
   }
   side.appendChild(shift);
 
@@ -2386,7 +2648,7 @@ function renderBalance() {
   root.appendChild(compare);
 }
 function renderBalanceSoft() {
-  /* Live footer update while sliding, without rebuilding inputs. */
+  /* Live footer + pie morph while sliding, without rebuilding inputs. */
   var source = balanceMode === "ideal" ? state.idealBalance : state.balance;
   var total = 0;
   state.areas.forEach(function (a) { total += source[a.key] || 0; });
@@ -2396,6 +2658,35 @@ function renderBalanceSoft() {
   var unplanned = document.getElementById("balance-unplanned");
   if (planned) planned.textContent = Math.round(total * factor) + "h";
   if (unplanned) unplanned.textContent = Math.round(Math.abs(spare) * factor) + "h";
+  if (total > 0 && pieSegments.length) {
+    var targets = {}, angle = -Math.PI / 2;
+    state.areas.forEach(function (a) {
+      var sweep = ((source[a.key] || 0) / total) * Math.PI * 2;
+      targets[a.key] = { start: angle, sweep: sweep };
+      angle += sweep;
+    });
+    pieSegments.forEach(function (seg) {
+      var from = { start: seg.start, sweep: seg.sweep };
+      var to = targets[seg.key] || from;
+      if (reducedMotion()) {
+        seg.start = to.start; seg.sweep = to.sweep;
+        if (to.sweep > 0.001) seg.el.setAttribute("d", pieSlice(100, 100, 96, to.start, to.start + to.sweep));
+        return;
+      }
+      var t0 = null;
+      function frame(ts) {
+        if (!t0) t0 = ts;
+        var t = Math.min(1, (ts - t0) / 260);
+        var e = 1 - Math.pow(1 - t, 3);
+        var curStart = from.start + (to.start - from.start) * e;
+        var curSweep = from.sweep + (to.sweep - from.sweep) * e;
+        if (curSweep > 0.001) seg.el.setAttribute("d", pieSlice(100, 100, 96, curStart, curStart + curSweep));
+        if (t < 1) requestAnimationFrame(frame);
+        else { seg.start = to.start; seg.sweep = to.sweep; }
+      }
+      requestAnimationFrame(frame);
+    });
+  }
 }
 
 /* ---------- REVIEW, INSIGHTS, COACH ---------- */
@@ -2687,7 +2978,7 @@ function buildShareSummary() {
   var habitTicks = 0;
   Object.keys(state.habitLog).forEach(function (k) { habitTicks += Object.keys(state.habitLog[k]).length; });
   var lines = [
-    (state.name || "My 2027") + " — 2027 progress summary",
+    (state.name || "Your Planner") + " — 2027 progress summary",
     "Generated " + fmtDate(todayKey(), { day: "numeric", month: "long", year: "numeric" }),
     "",
     "Days shown up: " + shown + " / 365",
@@ -2931,6 +3222,21 @@ function renderSettings() {
     state.settings.reviewDay);
   reviewSel.addEventListener("change", function () { state.settings.reviewDay = reviewSel.value; save(); renderBanners(); });
   prefs.appendChild(field("Weekly review day", reviewSel));
+  var titleInput = textInput("set-planner-title", state.name, "Your Planner");
+  titleInput.maxLength = 40;
+  titleInput.addEventListener("input", function () {
+    state.name = titleInput.value;
+    $("planner-name").value = state.name;
+    save();
+  });
+  prefs.appendChild(field("Planner title", titleInput));
+  var nameInput = textInput("set-display-name", state.settings.displayName || "", "Your first name");
+  nameInput.maxLength = 40;
+  nameInput.addEventListener("input", function () {
+    state.settings.displayName = nameInput.value;
+    save();
+  });
+  prefs.appendChild(field("Your name (for the greeting)", nameInput));
   grid.appendChild(prefs);
 
   /* Sections */

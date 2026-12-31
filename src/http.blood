@@ -4,7 +4,7 @@ namespace your_planner.web
 // Business rules live in auth/state; persistence lives in db. This module
 // only translates between HTTP and those modules' outcomes.
 
-pub const VERSION: str = "1.2.0"
+pub const VERSION: str = "1.2.1"
 pub const BLOOD_VERSION: str = "0.0.28"
 pub const FEATURE_COUNT: u64 = 122
 const SESSION_COOKIE: str = "yp_session"
