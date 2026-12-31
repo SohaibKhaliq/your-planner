@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Your Planner — 2027 · Today, Year, Goals, Balance</title>
+<meta name="description" content="A free, open-source personal 2027 planner: daily plan, habits, health, a full-year view, goals, life balance, and reviews. Your data stays in your browser.">
+<meta name="theme-color" content="#166534">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to planner</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="brand">
+      <label class="visually-hidden" for="planner-name">Planner title</label>
+      <input id="planner-name" class="brand-input" type="text" maxlength="40" autocomplete="off" aria-describedby="brand-hint">
+      <span id="brand-hint" class="brand-hint">Click the title to make it yours</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Planner views" id="tabs"></nav>
+  </div>
+</header>
+
+<main class="wrap" id="main">
+  <div id="banner-area" aria-live="polite"></div>
+
+  <section id="view-today" role="tabpanel" aria-labelledby="tab-today" class="view"></section>
+  <section id="view-year" role="tabpanel" aria-labelledby="tab-year" class="view" hidden></section>
+  <section id="view-goals" role="tabpanel" aria-labelledby="tab-goals" class="view" hidden></section>
+  <section id="view-balance" role="tabpanel" aria-labelledby="tab-balance" class="view" hidden></section>
+  <section id="view-review" role="tabpanel" aria-labelledby="tab-review" class="view" hidden></section>
+  <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" class="view" hidden></section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p>Your Planner v1.0.0 — free and open source under <a href="https://www.gnu.org/licenses/gpl-3.0.html" rel="license">GPL-3.0</a>. Your data never leaves this browser.</p>
+    <p class="footer-actions">
+      <button type="button" id="export-btn">Export JSON</button>
+      <button type="button" id="print-btn">Print</button>
+    </p>
+  </div>
+</footer>
+
+<script src="js/app.js"></script>
+</body>
+</html>

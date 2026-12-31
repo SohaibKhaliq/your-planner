@@ -1,0 +1,15 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/your_planner
+/your-planner-server
+node_modules/
+vendor/
+.env
+*.log
+.DS_Store

@@ -1,0 +1,127 @@
+namespace your_planner
+
+// Your Planner — open-source personal planner for 2027, server in Blood.
+// Copyright (C) 2026 Sohaib Khaliq. GPL-3.0 (see LICENSE).
+// Pinned Blood toolchain: 0.0.28 (see package.blood `toolchain`).
+//
+// Architecture split, stated honestly:
+// - This Blood program is the server: routing, static asset serving with
+//   content types and security headers, /health and /api/version endpoints.
+// - The interactive planner UI (Today/Year/Goals/Balance/Review/Settings,
+//   122 features, 24 skins) is HTML/CSS/JS in web/, served by this server.
+// - Visitor data never reaches this server: it lives in each visitor's
+//   browser localStorage. There is no shared database of personal data.
+
+pub fn version() -> str {
+    "1.0.0"
+}
+
+pub fn blood_version() -> str {
+    "0.0.28"
+}
+
+pub fn feature_count() -> u64 {
+    122
+}
+
+pub fn health_json() -> str {
+    "{\"status\":\"ok\",\"app\":\"Your Planner\",\"version\":\"${version()}\",\"blood\":\"${blood_version()}\",\"features\":${feature_count()}}"
+}
+
+pub fn content_type_for(path: str) -> str {
+    if path.ends_with(".html") { return "text/html; charset=utf-8" }
+    if path.ends_with(".css") { return "text/css; charset=utf-8" }
+    if path.ends_with(".js") { return "text/javascript; charset=utf-8" }
+    if path.ends_with(".webmanifest") { return "application/manifest+json" }
+    if path.ends_with(".svg") { return "image/svg+xml" }
+    if path.ends_with(".json") { return "application/json" }
+    "text/plain; charset=utf-8"
+}
+
+pub fn asset_path(route_id: u32) -> str {
+    match route_id {
+        0 => "web/index.html"
+        1 => "web/index.html"
+        2 => "web/css/style.css"
+        3 => "web/js/app.js"
+        4 => "web/manifest.webmanifest"
+        5 => "web/sw.js"
+        6 => "web/icon.svg"
+        _ => ""
+    }
+}
+
+fn asset_response(path: str) -> http.Response needs { std.sys.Fs } {
+    let body = std.sys.Fs.read_text(path) ?? ""
+    if body.is_empty() {
+        return http.Response.text(500, "asset missing: ${path}\n")
+            .with_content_type("text/plain; charset=utf-8")
+    }
+    http.Response.text(200, body)
+        .with_content_type(content_type_for(path))
+        .with_added_header("X-Content-Type-Options", "nosniff")
+        .with_added_header("Referrer-Policy", "no-referrer")
+        .with_added_header("Cache-Control", "public, max-age=300")
+}
+
+layer App.Planner: http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/index.html", 1)?
+        b.add(.Get, "/css/style.css", 2)?
+        b.add(.Get, "/js/app.js", 3)?
+        b.add(.Get, "/manifest.webmanifest", 4)?
+        b.add(.Get, "/sw.js", 5)?
+        b.add(.Get, "/icon.svg", 6)?
+        b.add(.Get, "/health", 7)?
+        b.add(.Get, "/api/version", 8)?
+        b.add(.Get, "/api/features", 9)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            7 => http.Response.text(200, health_json())
+                .with_content_type("application/json"),
+            8 => http.Response.text(200, "{\"app\":\"Your Planner\",\"version\":\"${version()}\",\"blood\":\"${blood_version()}\"}")
+                .with_content_type("application/json"),
+            9 => http.Response.text(200, "{\"features\":${feature_count()},\"skins\":24,\"views\":[\"today\",\"year\",\"goals\",\"balance\",\"review\",\"settings\"]}")
+                .with_content_type("application/json"),
+            _ => asset_response(asset_path(req.route_id))
+        }
+    }
+}
+
+pub fn port_from_env() -> u16 needs { std.sys.Env } {
+    let raw = std.os.env("PORT") ?? "8080"
+    let parsed = std.num.parse_u64(raw) ?? 8080
+    if parsed == 0 || parsed > 65535 { return 8080 }
+    parsed.to_u16()
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App.Planner } {
+        let port = port_from_env()
+        std.sys.Stdio.eprintln("Your Planner ${version()} (Blood ${blood_version()}) listening on 0.0.0.0:${port}")
+        http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR }, { _ => .Continue })?
+    }
+}
+
+test "health json names the app and pinned blood version" {
+    assert health_json().contains("\"app\":\"Your Planner\"")
+    assert health_json().contains("\"blood\":\"0.0.28\"")
+    assert health_json().contains("\"features\":122")
+}
+
+test "content types" {
+    assert content_type_for("web/index.html") == "text/html; charset=utf-8"
+    assert content_type_for("web/css/style.css") == "text/css; charset=utf-8"
+    assert content_type_for("web/js/app.js") == "text/javascript; charset=utf-8"
+    assert content_type_for("web/icon.svg") == "image/svg+xml"
+}
+
+test "asset paths" {
+    assert asset_path(0) == "web/index.html"
+    assert asset_path(3) == "web/js/app.js"
+    assert asset_path(99) == ""
+}
