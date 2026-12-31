@@ -1,0 +1,157 @@
+namespace your_planner.auth
+
+// Auth module: registration, login, logout, session lookup.
+// Passwords are hashed with Argon2id from std.crypto (never hand-rolled).
+// Note: Blood's crypto is pre-alpha and unaudited — see README security note.
+// Depends only on db (repository) and types; knows nothing about HTTP.
+
+pub struct AuthResult {
+    pub outcome: your_planner.types.Outcome
+    pub user: Option<your_planner.types.User>
+    pub session_token: str
+}
+
+fn denied(outcome: your_planner.types.Outcome) -> AuthResult {
+    AuthResult { outcome: outcome, user: .None, session_token: "" }
+}
+
+const ARGON_MEM_KIB: u32 = 65536
+const ARGON_ITERATIONS: u32 = 3
+const ARGON_PARALLELISM: u32 = 1
+const ARGON_TAG_LEN: u64 = 32
+const SALT_LEN: u64 = 16
+const TOKEN_BYTES: u64 = 32
+const LOGIN_LIMIT: i64 = 10
+const REGISTER_LIMIT: i64 = 5
+const WINDOW_SECONDS: i64 = 900
+
+pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno, std.crypto.Argon2Error } {
+    let salt = std.sys.Random.bytes(SALT_LEN)?
+    let tag = std.crypto.argon2id(std.bytes.of_str(password).view_of(), salt.view_of(), ARGON_MEM_KIB, ARGON_ITERATIONS, ARGON_PARALLELISM, ARGON_TAG_LEN)?
+    let salt_b64 = std.enc.base64_str(salt.view_of(), .Standard)
+    let tag_b64 = std.enc.base64_str(tag.view_of(), .Standard)
+    "argon2id$$v=19$$m=${ARGON_MEM_KIB},t=${ARGON_ITERATIONS},p=${ARGON_PARALLELISM}$$${salt_b64}$$${tag_b64}"
+}
+
+fn parse_u32(raw: str) -> u32 {
+    let v = std.num.parse_u64(raw) ?? 0
+    v.to_u32()
+}
+
+pub fn verify_password(password: str, stored: str) -> bool {
+    let parts = stored.split("$")
+    if parts.len() != 5 || parts[0] != "argon2id" { return false }
+    let params = parts[2].split(",")
+    if params.len() != 3 { return false }
+    let mem = parse_u32(params[0].replace("m=", ""))
+    let iter = parse_u32(params[1].replace("t=", ""))
+    let par = parse_u32(params[2].replace("p=", ""))
+    if mem == 0 || iter == 0 || par == 0 { return false }
+    let salt = std.enc.base64_decode_vec(std.bytes.of_str(parts[3]).view_of(), .Standard) ?? []
+    let expected = std.enc.base64_decode_vec(std.bytes.of_str(parts[4]).view_of(), .Standard) ?? []
+    if salt.is_empty() || expected.is_empty() { return false }
+    let tag = std.crypto.argon2id(std.bytes.of_str(password).view_of(), salt.view_of(), mem, iter, par, expected.len()) ?? []
+    if tag.len() != expected.len() { return false }
+    let diff: u64 = 0
+    for i in 0..tag.len() {
+        diff = diff | (tag[i] ^ expected[i]).to_u64()
+    }
+    diff == 0
+}
+
+pub fn new_session_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(TOKEN_BYTES)?
+    std.enc.hex_str(raw.view_of())
+}
+
+pub fn token_hash(token: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(token).view_of())
+    std.enc.hex_str(digest[..])
+}
+
+fn start_session(user: your_planner.types.User, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random } {
+    let token = new_session_token() ?? ""
+    if token.is_empty() { return denied(.ServerError) }
+    let stored = try { your_planner.db.create_session(token_hash(token), user.id, session_days)?; true } catch { _ => false }
+    if stored is false { return denied(.ServerError) }
+    AuthResult { outcome: .Ok, user: .Some(user.clone()), session_token: token }
+}
+
+pub fn register(email_raw: str, password: str, display_name: str, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random } {
+    let email = your_planner.types.normalize_email(email_raw)
+    if !your_planner.types.valid_email(email) || !your_planner.types.valid_password(password) {
+        return denied(.InvalidInput)
+    }
+    let allowed = try { your_planner.db.bump_attempt("register:${email}", REGISTER_LIMIT, WINDOW_SECONDS)? } catch { _ => true }
+    if allowed is false { return denied(.RateLimited) }
+    let hash = hash_password(password) ?? ""
+    if hash.is_empty() { return denied(.ServerError) }
+    let name = display_name.trim()
+    let created: Option<i64> = try {
+        .Some(your_planner.db.create_user(email, hash, name)?)
+    } catch {
+        sql.Error.UniqueViolation => .None
+        _ => .None
+    }
+    if created is .None {
+        // Distinguish duplicate email from other failures without leaking
+        // account existence on login; register may say the email is taken.
+        let existing = try { your_planner.db.find_user_by_email(email)? } catch { _ => .None }
+        if existing is .Some(_) { return denied(.EmailTaken) }
+        return denied(.ServerError)
+    }
+    let id = created ?? 0
+    start_session(your_planner.types.User { id: id, email: email, display_name: name }, session_days)
+}
+
+pub fn login(email_raw: str, password: str, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random } {
+    let email = your_planner.types.normalize_email(email_raw)
+    if !your_planner.types.valid_email(email) || password.is_empty() {
+        return denied(.InvalidCredentials)
+    }
+    let allowed = try { your_planner.db.bump_attempt("login:${email}", LOGIN_LIMIT, WINDOW_SECONDS)? } catch { _ => true }
+    if allowed is false { return denied(.RateLimited) }
+    let found = try { your_planner.db.find_user_by_email(email)? } catch { _ => .None }
+    if found is .None {
+        // Burn an Argon2id run so unknown emails cost the same as wrong
+        // passwords (no account-enumeration timing signal).
+        let _ = std.crypto.argon2id(std.bytes.of_str(password).view_of(), std.bytes.of_str("your-planner-dummy-salt").view_of(), ARGON_MEM_KIB, ARGON_ITERATIONS, ARGON_PARALLELISM, ARGON_TAG_LEN) ?? []
+        return denied(.InvalidCredentials)
+    }
+    let row = found ?? your_planner.db.UserRow { id: 0, email: "", password_hash: "", display_name: "" }
+    if !verify_password(password, row.password_hash) {
+        return denied(.InvalidCredentials)
+    }
+    start_session(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name }, session_days)
+}
+
+pub fn current_user(token: str) -> Option<your_planner.types.User> needs { sql.Db } {
+    if token.is_empty() { return .None }
+    let found = try { your_planner.db.find_session_user(token_hash(token))? } catch { _ => .None }
+    if found is .Some(row) {
+        return .Some(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name })
+    }
+    .None
+}
+
+pub fn logout(token: str) needs { sql.Db } {
+    if token.is_empty() { return }
+    let _ = try { your_planner.db.delete_session(token_hash(token))? } catch { _ => () }
+}
+
+test "password hash round trip" {
+    provide { std.sys.Random.Fixed } {
+        let stored = hash_password("correct horse battery") ?? ""
+        assert stored.starts_with("argon2id$$v=19$$m=65536,t=3,p=1$$")
+        assert verify_password("correct horse battery", stored)
+        assert !verify_password("wrong horse battery", stored)
+        assert !verify_password("correct horse battery", "not-a-hash")
+    }
+}
+
+test "session token hash is stable and not the token" {
+    let h = token_hash("abc123")
+    assert h.len() == 64
+    assert h != "abc123"
+    assert h == token_hash("abc123")
+}

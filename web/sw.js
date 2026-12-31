@@ -1,5 +1,5 @@
 /* Your Planner service worker — offline cache. GPL-3.0. */
-var CACHE = "your-planner-v1.0.0";
+var CACHE = "your-planner-v1.1.0";
 var ASSETS = ["./", "index.html", "css/style.css", "js/app.js", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", function (event) {

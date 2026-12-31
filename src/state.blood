@@ -1,0 +1,57 @@
+namespace your_planner.state
+
+// State module: per-user planner document sync with optimistic concurrency.
+// Depends only on db (repository) and types; knows nothing about HTTP/auth.
+
+pub struct StateResult {
+    pub outcome: your_planner.types.Outcome
+    pub doc: Option<your_planner.types.StateDoc>
+}
+
+const MAX_STATE_BYTES: u64 = 2097152
+
+pub fn valid_state_json(raw: str) -> bool {
+    if raw.is_empty() || raw.len() > MAX_STATE_BYTES { return false }
+    if !raw.trim().starts_with("{") { return false }
+    let parsed = try { std.json.decode<std.json.Value>(raw)?; true } catch { _ => false }
+    parsed
+}
+
+pub fn get(user_id: i64) -> StateResult needs { sql.Db } {
+    let found = try { your_planner.db.get_state(user_id)? } catch { _ => .None }
+    if found is .Some(row) {
+        return StateResult {
+            outcome: .Ok,
+            doc: .Some(your_planner.types.StateDoc { state_json: row.state_json, version: row.version }),
+        }
+    }
+    // No row yet is a normal empty state at version 0, not an error.
+    StateResult { outcome: .Ok, doc: .Some(your_planner.types.StateDoc { state_json: "{}", version: 0 }) }
+}
+
+pub fn put(user_id: i64, state_json: str, expected_version: i64) -> StateResult needs { sql.Db } {
+    if expected_version < 0 || !valid_state_json(state_json) {
+        return StateResult { outcome: .InvalidInput, doc: .None }
+    }
+    let written: Option<Option<i64>> = try {
+        .Some(your_planner.db.put_state(user_id, state_json, expected_version)?)
+    } catch { _ => .None }
+    if written is .None {
+        return StateResult { outcome: .ServerError, doc: .None }
+    }
+    let version = written ?? .None
+    if version is .Some(v) {
+        return StateResult {
+            outcome: .Ok,
+            doc: .Some(your_planner.types.StateDoc { state_json: state_json.clone(), version: v }),
+        }
+    }
+    StateResult { outcome: .Conflict, doc: .None }
+}
+
+test "state json validation" {
+    assert valid_state_json("{\"a\":1}")
+    assert !valid_state_json("[1,2]")
+    assert !valid_state_json("{broken")
+    assert !valid_state_json("")
+}

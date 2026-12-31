@@ -1,0 +1,233 @@
+namespace your_planner.web
+
+// HTTP module: routing, JSON mapping, cookies, CSRF guard, security headers.
+// Business rules live in auth/state; persistence lives in db. This module
+// only translates between HTTP and those modules' outcomes.
+
+pub const VERSION: str = "1.1.0"
+pub const BLOOD_VERSION: str = "0.0.28"
+pub const FEATURE_COUNT: u64 = 122
+const SESSION_COOKIE: str = "yp_session"
+
+@derive(std.Json)
+pub struct UserJson {
+    pub id: i64
+    pub email: str
+    pub display_name: str
+}
+
+@derive(std.Json)
+pub struct MeJson {
+    pub user: UserJson
+    pub accounts_enabled: bool
+}
+
+pub fn health_json(accounts_enabled: bool) -> str {
+    "{\"status\":\"ok\",\"app\":\"Your Planner\",\"version\":\"${VERSION}\",\"blood\":\"${BLOOD_VERSION}\",\"features\":${FEATURE_COUNT},\"accounts\":${accounts_enabled}}"
+}
+
+fn json_response(status: u16, body: str) -> http.Response {
+    http.Response.text(status, body.clone())
+        .with_content_type("application/json")
+        .with_added_header("X-Content-Type-Options", "nosniff")
+        .with_added_header("Referrer-Policy", "no-referrer")
+        .with_added_header("Cache-Control", "no-store")
+}
+
+fn error_response(status: u16, code: str, message: str) -> http.Response {
+    json_response(status, "{\"error\":\"${code}\",\"message\":\"${message}\"}")
+}
+
+fn outcome_response(outcome: your_planner.types.Outcome) -> http.Response {
+    match outcome {
+        .Ok => error_response(500, "server_error", "Unexpected outcome."),
+        .InvalidInput => error_response(400, "invalid_input", "Check the values and try again."),
+        .InvalidCredentials => error_response(401, "invalid_credentials", "Email or password is incorrect."),
+        .EmailTaken => error_response(409, "email_taken", "An account with this email already exists."),
+        .Unauthenticated => error_response(401, "unauthenticated", "Sign in first."),
+        .Conflict => error_response(409, "version_conflict", "Your planner changed on another device. Reload to get the latest."),
+        .RateLimited => error_response(429, "rate_limited", "Too many attempts. Wait a few minutes and try again."),
+        .AccountsDisabled => error_response(503, "accounts_disabled", "Accounts are not enabled on this server. Guest mode still works."),
+        .ServerError => error_response(500, "server_error", "Something went wrong. Try again."),
+    }
+}
+
+pub fn cookie_value(header: str, name: str) -> str {
+    for part in header.split(";") {
+        let pair = part.trim()
+        let eq = pair.find("=") ?? pair.len()
+        if eq < pair.len() && pair[0..eq] == name {
+            return pair[eq + 1..pair.len()].clone()
+        }
+    }
+    ""
+}
+
+fn session_cookie(token: str, days: u64, secure: bool) -> str {
+    let max_age = days * 86400
+    let secure_part = if secure { "; Secure" } else { "" }
+    "${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${max_age}${secure_part}"
+}
+
+fn clear_cookie(secure: bool) -> str {
+    let secure_part = if secure { "; Secure" } else { "" }
+    "${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure_part}"
+}
+
+fn is_secure_request(req: http.Request, cfg: your_planner.config.Config) -> bool {
+    if cfg.cookie_secure { return true }
+    let proto = req.header("x-forwarded-proto") ?? ""
+    proto == "https"
+}
+
+// CSRF guard for mutations: a custom header a cross-site form cannot set,
+// plus an Origin/Host match when the browser sends Origin.
+pub fn csrf_ok(custom_header: str, origin: str, host: str) -> bool {
+    if custom_header != "1" { return false }
+    if origin.is_empty() { return true }
+    origin.ends_with("://${host}")
+}
+
+fn guard_mutation(req: http.Request) -> bool {
+    csrf_ok(req.header("x-your-planner") ?? "", req.header("origin") ?? "", req.header("host") ?? "")
+}
+
+fn body_cursor(req: http.Request) -> std.json.Cursor {
+    std.json.Cursor.new(req.body_bytes())
+}
+
+fn user_json(user: your_planner.types.User) -> str {
+    std.json.encode(MeJson {
+        user: UserJson { id: user.id, email: user.email.clone(), display_name: user.display_name.clone() },
+        accounts_enabled: true,
+    })
+}
+
+fn auth_endpoint(req: http.Request, cfg: your_planner.config.Config, is_register: bool) -> http.Response needs { sql.Db, std.sys.Random } {
+    if !cfg.accounts_enabled { return outcome_response(.AccountsDisabled) }
+    if !guard_mutation(req) { return error_response(403, "csrf", "Request blocked.") }
+    let cursor = body_cursor(req)
+    let email = try { cursor.opt_str("email")? } catch { _ => .None } ?? ""
+    let password = try { cursor.opt_str("password")? } catch { _ => .None } ?? ""
+    let display_name = try { cursor.opt_str("display_name")? } catch { _ => .None } ?? ""
+    let result = if is_register {
+        your_planner.auth.register(email, password, display_name, cfg.session_days)
+    } else {
+        your_planner.auth.login(email, password, cfg.session_days)
+    }
+    if result.outcome is .Ok {
+        let user = result.user ?? your_planner.types.User { id: 0, email: "", display_name: "" }
+        return json_response(if is_register { 201 } else { 200 }, user_json(user))
+            .with_added_header("Set-Cookie", session_cookie(result.session_token, cfg.session_days, is_secure_request(req, cfg)))
+    }
+    outcome_response(result.outcome)
+}
+
+fn session_token(req: http.Request) -> str {
+    cookie_value(req.header("cookie") ?? "", SESSION_COOKIE)
+}
+
+fn me_endpoint(req: http.Request, cfg: your_planner.config.Config) -> http.Response needs { sql.Db } {
+    if !cfg.accounts_enabled { return outcome_response(.AccountsDisabled) }
+    let user = your_planner.auth.current_user(session_token(req))
+    if user is .Some(u) { return json_response(200, user_json(u)) }
+    outcome_response(.Unauthenticated)
+}
+
+fn logout_endpoint(req: http.Request, cfg: your_planner.config.Config) -> http.Response needs { sql.Db } {
+    if !guard_mutation(req) { return error_response(403, "csrf", "Request blocked.") }
+    if cfg.accounts_enabled {
+        your_planner.auth.logout(session_token(req))
+    }
+    json_response(200, "{\"ok\":true}")
+        .with_added_header("Set-Cookie", clear_cookie(is_secure_request(req, cfg)))
+}
+
+fn state_get_endpoint(req: http.Request, cfg: your_planner.config.Config) -> http.Response needs { sql.Db } {
+    if !cfg.accounts_enabled { return outcome_response(.AccountsDisabled) }
+    let user = your_planner.auth.current_user(session_token(req))
+    if user is .None { return outcome_response(.Unauthenticated) }
+    let u = user ?? your_planner.types.User { id: 0, email: "", display_name: "" }
+    let result = your_planner.state.get(u.id)
+    if result.outcome is .Ok {
+        let doc = result.doc ?? your_planner.types.StateDoc { state_json: "{}", version: 0 }
+        return json_response(200, "{\"version\":${doc.version},\"state\":${doc.state_json}}")
+    }
+    outcome_response(result.outcome)
+}
+
+fn state_put_endpoint(req: http.Request, cfg: your_planner.config.Config) -> http.Response needs { sql.Db } {
+    if !cfg.accounts_enabled { return outcome_response(.AccountsDisabled) }
+    if !guard_mutation(req) { return error_response(403, "csrf", "Request blocked.") }
+    let user = your_planner.auth.current_user(session_token(req))
+    if user is .None { return outcome_response(.Unauthenticated) }
+    let u = user ?? your_planner.types.User { id: 0, email: "", display_name: "" }
+    let cursor = body_cursor(req)
+    let version = try { cursor.opt_i64("version")? } catch { _ => .None } ?? -1
+    let raw_state = try {
+        let field = cursor.field("state")?
+        std.text.from_utf8_slice(field.raw()?)?
+    } catch { _ => "" }
+    let result = your_planner.state.put(u.id, raw_state, version)
+    if result.outcome is .Ok {
+        let doc = result.doc ?? your_planner.types.StateDoc { state_json: "{}", version: 0 }
+        return json_response(200, "{\"ok\":true,\"version\":${doc.version}}")
+    }
+    outcome_response(result.outcome)
+}
+
+pub layer App(cfg: your_planner.config.Config): http.App needs { std.sys.Fs, sql.Db, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/index.html", 1)?
+        b.add(.Get, "/css/style.css", 2)?
+        b.add(.Get, "/js/app.js", 3)?
+        b.add(.Get, "/manifest.webmanifest", 4)?
+        b.add(.Get, "/sw.js", 5)?
+        b.add(.Get, "/icon.svg", 6)?
+        b.add(.Get, "/health", 7)?
+        b.add(.Get, "/api/version", 8)?
+        b.add(.Get, "/api/features", 9)?
+        b.add(.Post, "/api/auth/register", 10)?
+        b.add(.Post, "/api/auth/login", 11)?
+        b.add(.Post, "/api/auth/logout", 12)?
+        b.add(.Get, "/api/auth/me", 13)?
+        b.add(.Get, "/api/state", 14)?
+        b.add(.Put, "/api/state", 15)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            7 => json_response(200, health_json(cfg.accounts_enabled)),
+            8 => json_response(200, "{\"app\":\"Your Planner\",\"version\":\"${VERSION}\",\"blood\":\"${BLOOD_VERSION}\",\"accounts\":${cfg.accounts_enabled}}"),
+            9 => json_response(200, "{\"features\":${FEATURE_COUNT},\"skins\":24,\"views\":[\"today\",\"year\",\"goals\",\"balance\",\"review\",\"settings\"]}"),
+            10 => auth_endpoint(req, cfg, true),
+            11 => auth_endpoint(req, cfg, false),
+            12 => logout_endpoint(req, cfg),
+            13 => me_endpoint(req, cfg),
+            14 => state_get_endpoint(req, cfg),
+            15 => state_put_endpoint(req, cfg),
+            _ => your_planner.static.asset_response(your_planner.static.asset_path(req.route_id))
+        }
+    }
+}
+
+test "health json names the app and pinned blood version" {
+    assert health_json(false).contains("\"app\":\"Your Planner\"")
+    assert health_json(false).contains("\"blood\":\"0.0.28\"")
+    assert health_json(true).contains("\"accounts\":true")
+}
+
+test "cookie parsing" {
+    assert cookie_value("a=1; yp_session=tok123; b=2", "yp_session") == "tok123"
+    assert cookie_value("a=1", "yp_session") == ""
+    assert cookie_value("", "yp_session") == ""
+}
+
+test "csrf guard" {
+    assert csrf_ok("1", "https://planner.example.com", "planner.example.com")
+    assert csrf_ok("1", "", "planner.example.com")
+    assert !csrf_ok("", "https://planner.example.com", "planner.example.com")
+    assert !csrf_ok("1", "https://evil.example.com", "planner.example.com")
+}

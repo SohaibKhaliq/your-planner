@@ -1,0 +1,107 @@
+namespace your_planner.db
+
+// Data-access module (repository seam).
+//
+// This is the ONLY module that talks to a database driver. Auth and state
+// modules call these functions; they never write SQL themselves. The driver
+// is provided as the `sql.Db` service (today: sql.pg / PostgreSQL, which is
+// also how Supabase is reached — Supabase is hosted PostgreSQL). Swapping
+// the database engine later means providing a different `sql.Db` layer and
+// adjusting the SQL dialect in this file only.
+
+@derive(sql.Row)
+pub struct UserRow {
+    pub id: i64
+    pub email: str
+    pub password_hash: str
+    pub display_name: str
+}
+
+@derive(sql.Row)
+pub struct IdRow {
+    pub id: i64
+}
+
+@derive(sql.Row)
+pub struct StateRow {
+    pub state_json: str
+    pub version: i64
+}
+
+@derive(sql.Row)
+pub struct CountRow {
+    pub attempts: i64
+}
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS users (id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)", [])?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS planner_state (user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, state_json JSONB NOT NULL, version INT NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS auth_attempts (attempt_key TEXT PRIMARY KEY, window_start TIMESTAMPTZ NOT NULL DEFAULT now(), attempts INT NOT NULL DEFAULT 0)", [])?
+}
+
+pub fn create_user(email: str, password_hash: str, display_name: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let row = sql.returning_one<IdRow>(
+        "INSERT INTO users(email, password_hash, display_name) VALUES(?, ?, ?) RETURNING id",
+        [sql.text(email), sql.text(password_hash), sql.text(display_name)],
+    )?
+    row.id
+}
+
+pub fn find_user_by_email(email: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<UserRow>(
+        "SELECT id, email, password_hash, display_name FROM users WHERE email = ?",
+        [sql.text(email)],
+    )?
+}
+
+pub fn create_session(token_hash: str, user_id: i64, days: u64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?, ?, now() + (? * interval '1 day'))",
+        [sql.text(token_hash), sql.int(user_id), sql.int(days.to_i64())],
+    )?
+}
+
+pub fn find_session_user(token_hash: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<UserRow>(
+        "SELECT u.id AS id, u.email AS email, u.password_hash AS password_hash, u.display_name AS display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > now()",
+        [sql.text(token_hash)],
+    )?
+}
+
+pub fn delete_session(token_hash: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM sessions WHERE token_hash = ?", [sql.text(token_hash)])?
+}
+
+pub fn delete_expired_sessions() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM sessions WHERE expires_at <= now()", [])?
+}
+
+pub fn get_state(user_id: i64) -> Option<StateRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<StateRow>(
+        "SELECT state_json::text AS state_json, version FROM planner_state WHERE user_id = ?",
+        [sql.int(user_id)],
+    )?
+}
+
+// Optimistic-concurrency write. expected_version = 0 means "no row yet".
+// Returns the new version, or None when the stored version has moved on.
+pub fn put_state(user_id: i64, state_json: str, expected_version: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    let row = sql.returning_opt<StateRow>(
+        "INSERT INTO planner_state(user_id, state_json, version) VALUES(?, ?::jsonb, 1) ON CONFLICT(user_id) DO UPDATE SET state_json = EXCLUDED.state_json, version = planner_state.version + 1, updated_at = now() WHERE planner_state.version = ? RETURNING state_json::text AS state_json, version",
+        [sql.int(user_id), sql.text(state_json), sql.int(expected_version)],
+    )?
+    if row is .Some(r) { return .Some(r.version) }
+    .None
+}
+
+// Fixed-window attempt counter. Returns true when this attempt is allowed.
+pub fn bump_attempt(key: str, limit: i64, window_seconds: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let row = sql.returning_one<CountRow>(
+        "INSERT INTO auth_attempts(attempt_key, attempts) VALUES(?, 1) ON CONFLICT(attempt_key) DO UPDATE SET attempts = CASE WHEN auth_attempts.window_start < now() - (? * interval '1 second') THEN 1 ELSE auth_attempts.attempts + 1 END, window_start = CASE WHEN auth_attempts.window_start < now() - (? * interval '1 second') THEN now() ELSE auth_attempts.window_start END RETURNING attempts",
+        [sql.text(key), sql.int(window_seconds), sql.int(window_seconds)],
+    )?
+    row.attempts <= limit
+}

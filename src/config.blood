@@ -1,0 +1,92 @@
+namespace your_planner.config
+
+// Configuration module: the only place environment variables are read.
+// Everything else receives a Config value. See docs/architecture.md.
+
+pub struct Config {
+    pub port: u16
+    pub database_url: str
+    pub accounts_enabled: bool
+    pub cookie_secure: bool
+    pub session_days: u64
+    pub supabase_url: str
+}
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.os.env(name) ?? fallback
+}
+
+pub fn port_from(raw: str) -> u16 {
+    let parsed = std.num.parse_u64(raw) ?? 8080
+    if parsed == 0 || parsed > 65535 { return 8080 }
+    parsed.to_u16()
+}
+
+// Build a postgres:// URL from parts when DATABASE_URL is not set.
+// Accepts libpq names (PGHOST...) and Coolify Postgres names (POSTGRES_*).
+pub fn url_from_parts(host: str, port: str, db: str, user: str, password: str) -> str {
+    if host.is_empty() || db.is_empty() || user.is_empty() { return "" }
+    let p = if port.is_empty() { "5432" } else { port }
+    if password.is_empty() {
+        return "postgres://${user}@${host}:${p}/${db}"
+    }
+    "postgres://${user}:${password}@${host}:${p}/${db}"
+}
+
+pub fn with_sslmode(url: str, sslmode: str) -> str {
+    if url.is_empty() || sslmode.is_empty() { return url.clone() }
+    if url.contains("sslmode=") { return url.clone() }
+    if url.contains("?") { return "${url}&sslmode=${sslmode}" }
+    "${url}?sslmode=${sslmode}"
+}
+
+pub fn from_env() -> Config needs { std.sys.Env } {
+    let url = env_or("DATABASE_URL", "")
+    if url.is_empty() {
+        let host = env_or("PGHOST", env_or("POSTGRES_HOST", ""))
+        let port = env_or("PGPORT", env_or("POSTGRES_PORT", "5432"))
+        let db = env_or("PGDATABASE", env_or("POSTGRES_DB", ""))
+        let user = env_or("PGUSER", env_or("POSTGRES_USER", ""))
+        let password = env_or("PGPASSWORD", env_or("POSTGRES_PASSWORD", ""))
+        url = url_from_parts(host, port, db, user, password)
+    }
+    url = with_sslmode(url, env_or("DB_SSLMODE", env_or("PGSSLMODE", "")))
+    let public_url = env_or("PUBLIC_URL", "")
+    let secure_env = env_or("COOKIE_SECURE", "")
+    let cookie_secure = if secure_env == "1" || secure_env == "true" {
+        true
+    } else if secure_env == "0" || secure_env == "false" {
+        false
+    } else {
+        public_url.starts_with("https://")
+    }
+    let days = std.num.parse_u64(env_or("SESSION_DAYS", "30")) ?? 30
+    Config {
+        port: port_from(env_or("PORT", "8080")),
+        database_url: url.clone(),
+        accounts_enabled: !url.is_empty(),
+        cookie_secure: cookie_secure,
+        session_days: if days == 0 { 30 } else { days },
+        supabase_url: env_or("SUPABASE_URL", ""),
+    }
+}
+
+test "port parsing falls back safely" {
+    assert port_from("8080") == 8080
+    assert port_from("nope") == 8080
+    assert port_from("70000") == 8080
+    assert port_from("0") == 8080
+}
+
+test "database url from parts" {
+    assert url_from_parts("db", "5432", "planner", "app", "secret") == "postgres://app:secret@db:5432/planner"
+    assert url_from_parts("", "5432", "planner", "app", "secret") == ""
+    assert url_from_parts("db", "", "planner", "app", "") == "postgres://app@db:5432/planner"
+}
+
+test "sslmode appended once" {
+    assert with_sslmode("postgres://h/db", "require") == "postgres://h/db?sslmode=require"
+    assert with_sslmode("postgres://h/db?x=1", "require") == "postgres://h/db?x=1&sslmode=require"
+    assert with_sslmode("postgres://h/db?sslmode=disable", "require") == "postgres://h/db?sslmode=disable"
+    assert with_sslmode("", "require") == ""
+}

@@ -1,9 +1,10 @@
 "use strict";
 /*
- * Your Planner v1.0.0 — free and open source under GPL-3.0.
+ * Your Planner v1.1.0 — free and open source under GPL-3.0.
  * Copyright (C) 2026 Sohaib Khaliq
- * All data is stored locally in the visitor's browser (localStorage).
- * No accounts, no tracking, no server.
+ * Guest mode stores data locally in the browser (localStorage).
+ * Optional accounts sync the planner document to the server (PostgreSQL).
+ * No tracking, no analytics.
  */
 
 /* UI strings in one place (i18n-ready). */
@@ -96,19 +97,21 @@ function defaultState() {
   };
 }
 
+function mergeState(parsed) {
+  var base = defaultState();
+  Object.keys(base).forEach(function (k) { if (parsed[k] !== undefined) base[k] = parsed[k]; });
+  if (parsed.settings) {
+    var s = defaultState().settings;
+    Object.keys(s).forEach(function (k) { if (parsed.settings[k] !== undefined) s[k] = parsed.settings[k]; });
+    base.settings = s;
+  }
+  return base;
+}
 function loadState() {
   try {
     var raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
-    var parsed = JSON.parse(raw);
-    var base = defaultState();
-    Object.keys(base).forEach(function (k) { if (parsed[k] !== undefined) base[k] = parsed[k]; });
-    if (parsed.settings) {
-      var s = defaultState().settings;
-      Object.keys(s).forEach(function (k) { if (parsed.settings[k] !== undefined) s[k] = parsed.settings[k]; });
-      base.settings = s;
-    }
-    return base;
+    return mergeState(JSON.parse(raw));
   } catch (e) { return defaultState(); }
 }
 
@@ -119,6 +122,7 @@ var journalDate = todayKey();
 
 function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* keep running */ }
+  if (typeof scheduleSync === "function") scheduleSync();
 }
 
 function applySettings() {
@@ -2261,12 +2265,13 @@ function renderSettings() {
   grid.appendChild(reminders);
   root.appendChild(grid);
 
+  root.appendChild(renderAccountCard());
   root.appendChild(renderSkinsCard());
 
   /* Data */
   var data = h("div", "card");
   data.appendChild(h("h2", "", "Your data — backup, restore, export"));
-  data.appendChild(h("p", "habit-meta", "100% client-side: auto-saved to localStorage on every change. No account, no tracking, no analytics."));
+  data.appendChild(h("p", "habit-meta", "Auto-saved to this browser on every change. Sign in above to also sync across devices. No tracking, no analytics."));
   var dataRow = h("div", "scale-row");
   var exportBtn = h("button", "btn btn-primary btn-small", "Export JSON backup");
   exportBtn.type = "button";
@@ -2448,7 +2453,202 @@ setInterval(function () {
   if (active && active.getAttribute("data-view") === "today" && viewDate === todayKey()) renderToday();
 }, 60000);
 
-renderAll();
+/* ---------- Account + sync (optional; guest mode unchanged) ---------- */
+var account = { user: null, enabled: null, version: 0, status: "Checking account…", pendingServer: null };
+var syncTimer = null;
+
+function api(path, options) {
+  options = options || {};
+  options.credentials = "same-origin";
+  options.headers = { "x-your-planner": "1", "content-type": "application/json" };
+  return fetch(path, options).then(function (res) {
+    return res.json().catch(function () { return {}; }).then(function (body) {
+      return { status: res.status, body: body };
+    });
+  });
+}
+function setSyncStatus(text) {
+  account.status = text;
+  var el = document.getElementById("sync-status");
+  if (el) el.textContent = text;
+}
+function hasLocalData() {
+  return Object.keys(state.plan || {}).length > 0 ||
+    Object.keys(state.habitLog || {}).length > 0 ||
+    Object.keys(state.notes || {}).length > 0 ||
+    Object.keys(state.weeklyReviews || {}).length > 0 ||
+    (state.keyDates || []).length > 0 ||
+    (state.goals || []).some(function (g) { return g.title; });
+}
+function applyServerState(serverState, version) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(serverState));
+  state = loadState();
+  account.version = version;
+  account.pendingServer = null;
+  setSyncStatus("Synced (version " + version + ").");
+  renderAll();
+}
+function pushState() {
+  if (!account.user) return Promise.resolve();
+  setSyncStatus("Syncing…");
+  return api("/api/state", { method: "PUT", body: JSON.stringify({ version: account.version, state: state }) })
+    .then(function (r) {
+      if (r.status === 200) {
+        account.version = r.body.version;
+        setSyncStatus("Synced (version " + account.version + ").");
+      } else if (r.status === 409) {
+        setSyncStatus("Changed on another device — choose which copy to keep in Settings > Account.");
+        return pullState(true);
+      } else if (r.status === 401) {
+        account.user = null;
+        setSyncStatus("Session expired. Sign in again to sync.");
+      } else {
+        setSyncStatus("Sync failed (" + r.status + "). Your data is safe on this device.");
+      }
+    })
+    .catch(function () { setSyncStatus("Offline — changes stay on this device until sync works."); });
+}
+function scheduleSync() {
+  if (!account.user || account.pendingServer) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(pushState, 800);
+}
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(function (k) {
+      return JSON.stringify(k) + ":" + canonicalJson(value[k]);
+    }).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+function pullState(isConflict) {
+  return api("/api/state").then(function (r) {
+    if (r.status !== 200) { setSyncStatus("Could not load server copy (" + r.status + ")."); return; }
+    var serverState = mergeState(r.body.state || {});
+    var version = r.body.version || 0;
+    if (version === 0) { account.version = 0; return pushState(); }
+    if (canonicalJson(serverState) === canonicalJson(state)) {
+      account.version = version;
+      setSyncStatus("Synced (version " + version + ").");
+      return;
+    }
+    if (!hasLocalData() && !isConflict) { applyServerState(serverState, version); return; }
+    account.pendingServer = { state: serverState, version: version };
+    setSyncStatus("This device and your account both have planner data. Choose which to keep — nothing is overwritten until you decide.");
+    if (document.getElementById("view-settings") && !document.getElementById("view-settings").hidden) renderSettings();
+  }).catch(function () { setSyncStatus("Offline — using this device's copy."); });
+}
+function afterAuth(user) {
+  account.user = user;
+  account.enabled = true;
+  setSyncStatus("Signed in as " + user.email + ". Checking sync…");
+  return pullState(false);
+}
+function initAccount() {
+  api("/api/auth/me").then(function (r) {
+    if (r.status === 503) {
+      account.enabled = false;
+      setSyncStatus("Accounts are not enabled on this server. Guest mode: data stays in this browser.");
+    } else if (r.status === 200 && r.body.user) {
+      afterAuth(r.body.user);
+    } else {
+      account.enabled = true;
+      setSyncStatus("Guest mode: data stays in this browser. Sign in to sync across devices.");
+    }
+    var el = document.getElementById("account-card");
+    if (el) renderSettings();
+  }).catch(function () {
+    account.enabled = false;
+    setSyncStatus("Guest mode: data stays in this browser.");
+  });
+}
+function renderAccountCard() {
+  var card = h("div", "card");
+  card.id = "account-card";
+  card.appendChild(h("h2", "", "Account and sync"));
+  var status = h("p", "habit-meta", account.status);
+  status.id = "sync-status";
+  status.setAttribute("aria-live", "polite");
+  card.appendChild(status);
+  if (account.enabled === false) return card;
+  if (account.pendingServer) {
+    var row = h("div", "scale-row");
+    var keepServer = h("button", "btn btn-primary btn-small", "Keep account copy");
+    keepServer.type = "button";
+    keepServer.addEventListener("click", function () {
+      applyServerState(account.pendingServer.state, account.pendingServer.version);
+    });
+    var keepDevice = h("button", "btn btn-small", "Keep this device copy");
+    keepDevice.type = "button";
+    keepDevice.addEventListener("click", function () {
+      account.version = account.pendingServer.version;
+      account.pendingServer = null;
+      pushState().then(function () { renderSettings(); });
+    });
+    row.appendChild(keepServer);
+    row.appendChild(keepDevice);
+    card.appendChild(row);
+    return card;
+  }
+  if (account.user) {
+    var out = h("button", "btn btn-small", "Sign out");
+    out.type = "button";
+    out.addEventListener("click", function () {
+      api("/api/auth/logout", { method: "POST", body: "{}" }).then(function () {
+        account.user = null;
+        account.version = 0;
+        setSyncStatus("Signed out. Your planner stays on this device.");
+        renderSettings();
+      });
+    });
+    card.appendChild(out);
+    return card;
+  }
+  var form = document.createElement("form");
+  function field(label, type, autocomplete) {
+    var wrap = h("div", "field");
+    var lab = h("label", "", label);
+    var input = document.createElement("input");
+    input.type = type;
+    input.autocomplete = autocomplete;
+    input.required = type !== "text";
+    lab.appendChild(input);
+    wrap.appendChild(lab);
+    form.appendChild(wrap);
+    return input;
+  }
+  var nameInput = field("Display name (only for new accounts)", "text", "name");
+  var emailInput = field("Email", "email", "email");
+  var passwordInput = field("Password (10+ characters)", "password", "current-password");
+  var note = h("p", "habit-meta", "");
+  note.setAttribute("aria-live", "polite");
+  var btnRow = h("div", "scale-row");
+  var loginBtn = h("button", "btn btn-primary btn-small", "Sign in");
+  loginBtn.type = "submit";
+  var registerBtn = h("button", "btn btn-small", "Create account");
+  registerBtn.type = "button";
+  btnRow.appendChild(loginBtn);
+  btnRow.appendChild(registerBtn);
+  form.appendChild(btnRow);
+  form.appendChild(note);
+  function submit(path) {
+    note.textContent = "Working…";
+    api(path, { method: "POST", body: JSON.stringify({
+      email: emailInput.value, password: passwordInput.value, display_name: nameInput.value
+    }) }).then(function (r) {
+      if ((r.status === 200 || r.status === 201) && r.body.user) {
+        afterAuth(r.body.user).then(function () { renderSettings(); });
+      } else {
+        note.textContent = (r.body && r.body.message) || ("Failed (" + r.status + ").");
+      }
+    }).catch(function () { note.textContent = "Network error. Try again."; });
+  }
+  form.addEventListener("submit", function (e) { e.preventDefault(); submit("/api/auth/login"); });
+  registerBtn.addEventListener("click", function () { submit("/api/auth/register"); });
+  card.appendChild(form);
+  return card;
+}
 
 /* ---------- SKINS & CUSTOMIZATION (section O) ---------- */
 var SKINS = [
@@ -2877,3 +3077,4 @@ function renderSkinsCard() {
 }
 
 renderAll();
+initAccount();

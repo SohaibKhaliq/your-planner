@@ -3,6 +3,23 @@
 All notable changes to Your Planner are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.1.0] - 2026-12-31
+
+- Re-architected the Blood server as a modular monolith (`src/`: config,
+  types, db, auth, state, web/http, static; thin `main.blood` entry).
+  See docs/architecture.md.
+- Optional accounts + cross-device sync on PostgreSQL (official Blood
+  `sql.pg` driver; Supabase works as hosted Postgres via `DATABASE_URL`):
+  Argon2id passwords, hashed session tokens, CSRF guard, rate limiting,
+  JSONB planner state with optimistic-concurrency version conflicts.
+  Guest mode is unchanged and needs no database.
+- Account UI in Settings with sync status and keep-server/keep-device
+  choice when copies diverge; nothing is overwritten silently.
+- docker-compose.yml (app + PostgreSQL), .env.example, Coolify/Supabase
+  setup documented in README.
+- Dockerfile build fix: install `git` in the build stage (Blood resolves
+  package.lock through git).
+
 ## [1.0.0] - 2026-12-31
 
 First public release.

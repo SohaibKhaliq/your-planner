@@ -1,0 +1,51 @@
+namespace your_planner.static
+
+// Static module: serves the web/ UI assets. No business logic here.
+
+pub fn content_type_for(path: str) -> str {
+    if path.ends_with(".html") { return "text/html; charset=utf-8" }
+    if path.ends_with(".css") { return "text/css; charset=utf-8" }
+    if path.ends_with(".js") { return "text/javascript; charset=utf-8" }
+    if path.ends_with(".webmanifest") { return "application/manifest+json" }
+    if path.ends_with(".svg") { return "image/svg+xml" }
+    if path.ends_with(".json") { return "application/json" }
+    "text/plain; charset=utf-8"
+}
+
+pub fn asset_path(route_id: u32) -> str {
+    match route_id {
+        0 => "web/index.html"
+        1 => "web/index.html"
+        2 => "web/css/style.css"
+        3 => "web/js/app.js"
+        4 => "web/manifest.webmanifest"
+        5 => "web/sw.js"
+        6 => "web/icon.svg"
+        _ => ""
+    }
+}
+
+pub fn asset_response(path: str) -> http.Response needs { std.sys.Fs } {
+    let body = std.sys.Fs.read_text(path) ?? ""
+    if body.is_empty() {
+        return http.Response.text(500, "asset missing: ${path}\n")
+            .with_content_type("text/plain; charset=utf-8")
+    }
+    http.Response.text(200, body)
+        .with_content_type(content_type_for(path))
+        .with_added_header("X-Content-Type-Options", "nosniff")
+        .with_added_header("Referrer-Policy", "no-referrer")
+        .with_added_header("Cache-Control", "public, max-age=300")
+}
+
+test "content types" {
+    assert content_type_for("web/index.html") == "text/html; charset=utf-8"
+    assert content_type_for("web/js/app.js") == "text/javascript; charset=utf-8"
+    assert content_type_for("web/icon.svg") == "image/svg+xml"
+}
+
+test "asset paths" {
+    assert asset_path(0) == "web/index.html"
+    assert asset_path(3) == "web/js/app.js"
+    assert asset_path(99) == ""
+}

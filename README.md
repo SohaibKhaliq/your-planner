@@ -4,8 +4,9 @@ Your Planner is a 2027 planner.
 
 A free, open-source personal life planner for 2027 — **122 features**, four core
 views (Today, Year, Goals, Balance) plus Review and Settings, habits, health,
-reviews, data tools, 24 skins, and self-hosting. Client-side first: your data
-lives in your browser, never on a server.
+reviews, data tools, 24 skins, and self-hosting. Guest mode is client-side:
+your data lives in your browser. Optional accounts (PostgreSQL, including
+Supabase) sync your planner across devices.
 
 **Live demo:** https://planner.sohaibkhaliq.com
 
@@ -16,16 +17,57 @@ https://blood-lang.org), pinned to **Blood 0.0.28** in `package.blood`
 (`toolchain: "0.0.28"`) — Blood is early pre-alpha with no backward
 compatibility before 1.0, so the pin is mandatory.
 
-The split, stated honestly:
+It is a **modular monolith**: one Blood binary, strict module boundaries
+inside. Full detail in [docs/architecture.md](docs/architecture.md).
 
-- **Blood server (`main.blood`)** — routing, static asset serving with content
-  types and security headers, `/health`, `/api/version`, `/api/features`,
-  built on Blood's official `http` package. Compiles to a native binary.
+- **Modules (`src/`)** — `config` (env), `types` (shared shapes), `db`
+  (all SQL, the repository seam), `auth` (Argon2id accounts + sessions),
+  `state` (planner sync with optimistic concurrency), `web`/`http`
+  (routing, JSON, cookies, CSRF), `static` (serves `web/`). `main.blood`
+  only wires them together.
 - **Frontend (`web/`)** — the interactive planner UI (Today/Year/Goals/
   Balance/Review/Settings, 122 features, 24 skins) is HTML/CSS/JS served by
   the Blood server.
-- **Data** — visitor data never reaches the server. It lives in each
-  visitor's browser localStorage. There is no shared database.
+- **Data** — guest mode: everything stays in browser localStorage, no
+  database needed. With `DATABASE_URL` set, optional accounts store one
+  JSONB planner document per user in **PostgreSQL** (official Blood
+  `sql.pg` driver), synced with version-conflict detection.
+
+## Accounts and sync (optional)
+
+Set `DATABASE_URL` to a PostgreSQL connection string and restart. Tables
+are created automatically on startup. Then Settings → Account offers
+register/sign-in; changes sync across devices, and if two copies diverge
+the UI asks which to keep instead of overwriting silently. Without
+`DATABASE_URL` the app runs guest-only and account endpoints return
+`503 accounts_disabled`.
+
+Security, plainly: passwords are Argon2id-hashed, session cookies are
+HttpOnly + SameSite=Lax (+Secure in production), mutations are CSRF-guarded
+and login/register are rate-limited — but **Blood's crypto and TLS are
+pre-alpha and unaudited**, so judge that risk before hosting other people's
+accounts. Always serve over HTTPS and set `COOKIE_SECURE=1`.
+
+### Supabase
+
+Supabase is hosted PostgreSQL, so it works as the database with no code
+change: in your Supabase project go to **Project Settings → Database →
+Connection string**, copy the URI, and set it as `DATABASE_URL` with your
+database password filled in. The **pooler** string (port 6543, transaction
+mode) is recommended for a small app; the direct string (port 5432) also
+works. Add `?sslmode=require` (or set `DB_SSLMODE=require`) — TLS is
+negotiated and verified by Blood's TLS stack. What this does **not** use:
+Supabase Auth, Realtime, or Row Level Security — accounts and sessions are
+this app's own, and no Supabase service-role key is ever needed or accepted.
+`SUPABASE_URL` may be set for documentation purposes only.
+
+### Coolify
+
+Create a PostgreSQL database resource, then set on the app:
+`DATABASE_URL` = the database's internal connection string
+(`postgres://<user>:<password>@<db-host>:5432/<db>`), `COOKIE_SECURE=1`,
+and keep `PORT=8080`. Redeploy; migrations run on startup and `/health`
+reports `"accounts":true`.
 
 ## Run it
 
@@ -48,24 +90,29 @@ PORT=8080 ./your-planner-server
 
 ## Self-host
 
-- **Docker / Coolify / any VPS:** `docker build -t your-planner . && docker run -p 8080:8080 your-planner`
+- **Docker Compose (app + PostgreSQL):** `cp .env.example .env`, set a real
+  `POSTGRES_PASSWORD`, then `docker compose up -d --build`.
+- **Docker / Coolify / any VPS (guest-only):** `docker build -t your-planner . && docker run -p 8080:8080 your-planner`
   (multi-stage build: Blood 0.0.28 compiles the server, runtime image runs the
   native binary on port 8080; point your domain at the container and enable
   HTTPS in your proxy — the Blood server itself speaks plain HTTP).
+- **Coolify with accounts:** see "Accounts and sync" above.
 
 ## Privacy
 
-No account, no tracking, no analytics. All data is stored in your browser's
-localStorage and auto-saved on every change. Export/import JSON to back up or
-move devices. The optional sync endpoint is bring-your-own: data goes only to
-a URL you enter. The weekly coach summary is rule-based and generated locally
+No tracking, no analytics. Guest mode stores everything in your browser's
+localStorage, auto-saved on every change. Accounts are optional: if you
+create one, your planner document syncs to that server's PostgreSQL database
+(self-hosted or Supabase, operator's choice). Export/import JSON to back up
+or move devices either way. The weekly coach summary is rule-based and generated locally
 from your own logs — no AI service is contacted.
 
 ## Feature list (122) with honest status
 
-Status key: **Built** = working in this repo. Section N items are built in their
-client-side form as described; there is no hosted backend, account system, or
-third-party integration behind them, and the README says exactly what each does.
+Status key: **Built** = working in this repo. Accounts/sync (101) run on the
+Blood server + PostgreSQL when `DATABASE_URL` is set; other section N items
+are built in the client-side form described, with no third-party integration
+behind them.
 
 ## A. Today view
 1. Live date header (weekday, day, month, year) — **Built**
@@ -157,13 +204,13 @@ third-party integration behind them, and the README says exactly what each does.
 71. Weekly review reminder day setting — **Built**
 
 ## J. Data & privacy
-72. 100% client-side, localStorage persistence, auto-save on every change — **Built**
+72. Guest mode 100% client-side, localStorage persistence, auto-save on every change — **Built**
 73. Export all data as JSON (backup) — **Built**
 74. Import JSON (restore / move device), with validation — **Built**
 75. Export CSV (habits, day logs, goals) — **Built**
 76. Print / save-as-PDF friendly views — **Built**
 77. Reset options: reset today, reset year, factory reset (with confirmation) — **Built**
-78. No account, no tracking, no analytics, no personal data in public code — **Built**
+78. Optional account, no tracking, no analytics, no personal data in public code — **Built**
 79. Offline use after first load (static app; PWA-ready) — **Built**
 
 ## K. Customization
@@ -183,18 +230,18 @@ third-party integration behind them, and the README says exactly what each does.
 91. Screen-reader labels on all controls and charts (text equivalents) — **Built**
 92. Reduced-motion respect — **Built**
 93. No emojis in UI; clean SVG/text icons — **Built**
-94. Fast: zero dependencies, no build step, instant load, no layout shift — **Built**
+94. Fast: zero JS dependencies, no frontend build step, instant load, no layout shift — **Built**
 
 ## M. Open source & deployment
 95. GPL-3.0 license (derivatives stay open source) — **Built**
-96. Vanilla HTML/CSS/JS — fork and run anywhere static — **Built**
+96. Vanilla HTML/CSS/JS frontend + Blood server — fork and self-host — **Built**
 97. Self-host guides: GitHub Pages, Netlify, Vercel, Docker/nginx, own VPS/Coolify — **Built**
 98. README with screenshots, feature list, setup, contribution guide — **Built:** feature list, setup, contribution guide (CONTRIBUTING.md). Screenshots are on the live demo; no binary screenshots in repo.
 99. Live demo at planner.sohaibkhaliq.com — **Built**
 100. Semantic versioning + changelog — **Built**
 
 ## N. Future roadmap (post-v1, needs backend/accounts)
-101. Optional account + cross-device sync — **Built (client-side form):** export/import JSON + optional bring-your-own sync endpoint (PUT/GET your own URL). No hosted cloud/account.
+101. Optional account + cross-device sync — **Built:** Argon2id accounts + sessions, PostgreSQL (incl. Supabase) JSONB state sync with version conflicts, guest mode unchanged. Export/import JSON also remains.
 102. Google Calendar / ICS import-export for key dates — **Built:** ICS export of key dates + goal targets, ICS import into key dates. No live Google Calendar connection.
 103. Shared goals / accountability partner view — **Built:** copyable/downloadable read-only progress summary text. No hosted shared page.
 104. AI weekly coach summary (bring your own API key) — **Built (honest form):** rule-based weekly coach summary from your real logged data, generated locally; optional bring-your-own API key field stored locally. No AI service is called.
@@ -221,8 +268,9 @@ third-party integration behind them, and the README says exactly what each does.
 
 ## Tech
 
-Blood 0.0.28 server (official `http` package) + vanilla HTML/CSS/JS frontend,
-zero JS dependencies. PWA (installable, offline after first load), keyboard
+Blood 0.0.28 modular monolith (official `http` + `sql.pg` packages) +
+vanilla HTML/CSS/JS frontend, zero JS dependencies. PostgreSQL/Supabase
+for optional accounts. PWA (installable, offline after first load), keyboard
 operable, dark/light/system themes, 24 built-in skins plus a custom skin
 builder with WCAG AA contrast guard.
 

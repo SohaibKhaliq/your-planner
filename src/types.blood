@@ -1,0 +1,62 @@
+namespace your_planner.types
+
+// Shared types module: the only types that cross module boundaries.
+// Modules depend on these shapes, never on each other's internals.
+
+pub struct User {
+    pub id: i64
+    pub email: str
+    pub display_name: str
+}
+
+pub struct StateDoc {
+    pub state_json: str
+    pub version: i64
+}
+
+// Outcome of an auth/state operation, mapped to HTTP by the http module.
+@derive(Copy)
+pub enum Outcome {
+    Ok
+    InvalidInput
+    InvalidCredentials
+    EmailTaken
+    Unauthenticated
+    Conflict
+    RateLimited
+    AccountsDisabled
+    ServerError
+}
+
+pub fn normalize_email(raw: str) -> str {
+    std.text.ascii_lower_str(raw.trim())
+}
+
+pub fn valid_email(email: str) -> bool {
+    if email.len() < 3 || email.len() > 254 { return false }
+    if email.contains(" ") { return false }
+    let parts = email.split("@")
+    if parts.len() != 2 { return false }
+    if parts[0].is_empty() || parts[1].is_empty() { return false }
+    if !parts[1].contains(".") { return false }
+    if parts[1].starts_with(".") || parts[1].ends_with(".") { return false }
+    true
+}
+
+pub fn valid_password(password: str) -> bool {
+    password.len() >= 10 && password.len() <= 256
+}
+
+test "email normalization and validation" {
+    assert normalize_email("  Sohaib@Example.COM ") == "sohaib@example.com"
+    assert valid_email("a@b.co")
+    assert !valid_email("a@b")
+    assert !valid_email("a b@c.co")
+    assert !valid_email("@c.co")
+    assert !valid_email("a@.co")
+}
+
+test "password length policy" {
+    assert !valid_password("short")
+    assert valid_password("long-enough-password")
+}
