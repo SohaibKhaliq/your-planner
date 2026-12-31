@@ -37,6 +37,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             return
         }
         let effective = cfg.clone()
+        effective.started_ns = std.sys.Clock.now()
         provide { crypto.Unaudited, tls.Unaudited, sql.pg.Pooled(pool) } {
             if effective.accounts_enabled {
                 let migrated = try { your_planner.db.migrate()?; true } catch { _ => false }

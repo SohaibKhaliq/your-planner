@@ -77,7 +77,7 @@ fn start_session(user: your_planner.types.User, session_days: u64) -> AuthResult
     AuthResult { outcome: .Ok, user: .Some(user.clone()), session_token: token }
 }
 
-pub fn register(email_raw: str, password: str, display_name: str, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random } {
+pub fn register(cfg: your_planner.config.Config, email_raw: str, password: str, display_name: str, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random, std.sys.Net, std.sys.Dns, tls.Tls, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio } {
     let email = your_planner.types.normalize_email(email_raw)
     if !your_planner.types.valid_email(email) || !your_planner.types.valid_password(password) {
         return denied(.InvalidInput)
@@ -101,7 +101,18 @@ pub fn register(email_raw: str, password: str, display_name: str, session_days: 
         return denied(.ServerError)
     }
     let id = created ?? 0
-    start_session(your_planner.types.User { id: id, email: email, display_name: name }, session_days)
+    if your_planner.config.is_admin_email(cfg, email) {
+        let _ = try { your_planner.db.set_user_role(id, "admin")?; true } catch { _ => false }
+    }
+    if your_planner.config.smtp_enabled(cfg) {
+        let _ = send_code(cfg, email, "verify")
+    } else {
+        // No SMTP configured: verification is skipped gracefully so
+        // self-hosted guest/account mode keeps working without mail.
+        let _ = try { your_planner.db.mark_email_verified(id)?; true } catch { _ => false }
+    }
+    let role = if your_planner.config.is_admin_email(cfg, email) { "admin" } else { "user" }
+    start_session(your_planner.types.User { id: id, email: email, display_name: name, email_verified: !your_planner.config.smtp_enabled(cfg), role: role, disabled: false }, session_days)
 }
 
 pub fn login(email_raw: str, password: str, session_days: u64) -> AuthResult needs { sql.Db, std.sys.Random } {
@@ -119,17 +130,17 @@ pub fn login(email_raw: str, password: str, session_days: u64) -> AuthResult nee
         return denied(.InvalidCredentials)
     }
     let row = found ?? your_planner.db.UserRow { id: 0, email: "", password_hash: "", display_name: "" }
-    if !verify_password(password, row.password_hash) {
+    if !verify_password(password, row.password_hash) || row.disabled != 0 {
         return denied(.InvalidCredentials)
     }
-    start_session(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name }, session_days)
+    start_session(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name, email_verified: row.verified != 0, role: row.role, disabled: false }, session_days)
 }
 
 pub fn current_user(token: str) -> Option<your_planner.types.User> needs { sql.Db } {
     if token.is_empty() { return .None }
     let found = try { your_planner.db.find_session_user(token_hash(token))? } catch { _ => .None }
     if found is .Some(row) {
-        return .Some(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name })
+        return .Some(your_planner.types.User { id: row.id, email: row.email, display_name: row.display_name, email_verified: row.verified != 0, role: row.role, disabled: row.disabled != 0 })
     }
     .None
 }
@@ -154,4 +165,99 @@ test "session token hash is stable and not the token" {
     assert h.len() == 64
     assert h != "abc123"
     assert h == token_hash("abc123")
+}
+
+// ---- v1.3.0: email codes, account settings ----
+
+// Creates + emails a 6-digit code. Always returns the same shape to
+// callers so responses never reveal whether an account exists.
+pub fn send_code(cfg: your_planner.config.Config, email_raw: str, purpose: str) -> bool needs { sql.Db, std.sys.Random, std.sys.Net, std.sys.Dns, tls.Tls, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio } {
+    let email = your_planner.types.normalize_email(email_raw)
+    if !your_planner.types.valid_email(email) { return false }
+    if !your_planner.config.smtp_enabled(cfg) { return false }
+    let allowed = try { your_planner.db.bump_attempt("otp:${purpose}:${email}", 5, 3600)? } catch { _ => true }
+    if allowed is false { return false }
+    let found = try { your_planner.db.find_user_by_email(email)? } catch { _ => .None }
+    if found is .None { return false }
+    let code = your_planner.otp.new_code() ?? ""
+    if code.is_empty() { return false }
+    let hash = your_planner.otp.code_hash(email, purpose, code)
+    let created = try { your_planner.db.create_otp(email, purpose, hash, your_planner.otp.RESEND_COOLDOWN_SECONDS)? } catch { _ => false }
+    if created is false { return false }
+    let mail = if purpose == "reset" {
+        your_planner.mail.reset_mail(email, code)
+    } else {
+        your_planner.mail.verify_mail(email, code)
+    }
+    your_planner.mail.send(cfg, mail)
+}
+
+// Verifies a code: expiry, attempt cap, constant-time hash compare.
+// On success the code is consumed.
+pub fn check_code(email_raw: str, purpose: str, code: str) -> bool needs { sql.Db } {
+    let email = your_planner.types.normalize_email(email_raw)
+    if !your_planner.otp.valid_format(code) { return false }
+    let found = try { your_planner.db.find_otp(email, purpose)? } catch { _ => .None }
+    if found is .None { return false }
+    let row = found ?? your_planner.db.OtpRow { id: 0, code_hash: "", attempts: 0, fresh: 0 }
+    if row.fresh == 0 || row.attempts >= your_planner.otp.MAX_ATTEMPTS {
+        let _ = try { your_planner.db.delete_otp(row.id)?; true } catch { _ => false }
+        return false
+    }
+    let actual = your_planner.otp.code_hash(email, purpose, code)
+    if !your_planner.otp.hash_matches(row.code_hash, actual) {
+        let _ = try { your_planner.db.bump_otp_attempts(row.id)?; true } catch { _ => false }
+        return false
+    }
+    let _ = try { your_planner.db.delete_otp(row.id)?; true } catch { _ => false }
+    true
+}
+
+pub fn verify_email(cfg: your_planner.config.Config, user: your_planner.types.User, code: str) -> bool needs { sql.Db, std.sys.Net, std.sys.Dns, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio } {
+    if user.email_verified { return true }
+    if !check_code(user.email, "verify", code) { return false }
+    let _ = try { your_planner.db.mark_email_verified(user.id)?; true } catch { _ => false }
+    let _ = your_planner.mail.send(cfg, your_planner.mail.welcome_mail(user.email, user.display_name, cfg.public_url))
+    true
+}
+
+pub fn reset_password(email_raw: str, code: str, new_password: str) -> bool needs { sql.Db, std.sys.Random } {
+    let email = your_planner.types.normalize_email(email_raw)
+    if !your_planner.types.valid_password(new_password) { return false }
+    if !check_code(email, "reset", code) { return false }
+    let found = try { your_planner.db.find_user_by_email(email)? } catch { _ => .None }
+    if found is .None { return false }
+    let row = found ?? your_planner.db.UserRow { id: 0, email: "", password_hash: "", display_name: "" }
+    let hash = hash_password(new_password) ?? ""
+    if hash.is_empty() { return false }
+    let ok = try { your_planner.db.update_password_hash(row.id, hash)?; true } catch { _ => false }
+    if ok {
+        // A reset signs out every existing session.
+        let _ = try { your_planner.db.delete_user_sessions(row.id)?; true } catch { _ => false }
+        let _ = try { your_planner.db.mark_email_verified(row.id)?; true } catch { _ => false }
+    }
+    ok
+}
+
+pub fn change_password(user: your_planner.types.User, current: str, new_password: str) -> your_planner.types.Outcome needs { sql.Db, std.sys.Random } {
+    if !your_planner.types.valid_password(new_password) { return .InvalidInput }
+    let found = try { your_planner.db.find_user_by_email(user.email)? } catch { _ => .None }
+    if found is .None { return .Unauthenticated }
+    let row = found ?? your_planner.db.UserRow { id: 0, email: "", password_hash: "", display_name: "" }
+    if !verify_password(current, row.password_hash) { return .InvalidCredentials }
+    let hash = hash_password(new_password) ?? ""
+    if hash.is_empty() { return .ServerError }
+    let ok = try { your_planner.db.update_password_hash(row.id, hash)?; true } catch { _ => false }
+    if ok is false { return .ServerError }
+    .Ok
+}
+
+pub fn delete_account(user: your_planner.types.User, password: str) -> your_planner.types.Outcome needs { sql.Db } {
+    let found = try { your_planner.db.find_user_by_email(user.email)? } catch { _ => .None }
+    if found is .None { return .Unauthenticated }
+    let row = found ?? your_planner.db.UserRow { id: 0, email: "", password_hash: "", display_name: "" }
+    if !verify_password(password, row.password_hash) { return .InvalidCredentials }
+    let ok = try { your_planner.db.delete_user(row.id)?; true } catch { _ => false }
+    if ok is false { return .ServerError }
+    .Ok
 }

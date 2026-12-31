@@ -1,0 +1,65 @@
+namespace your_planner.otp
+
+// One-time codes for email verification and password reset.
+// Codes are 6 digits, stored only as SHA-256 hashes (see db.otp_codes),
+// valid 10 minutes, max 5 attempts, 60s resend cooldown. The plaintext
+// code exists only in the email and the user's input — never logged.
+
+pub const EXPIRY_MINUTES: i64 = 10
+pub const MAX_ATTEMPTS: i64 = 5
+pub const RESEND_COOLDOWN_SECONDS: i64 = 60
+
+pub fn format_code(n: u64) -> str {
+    let v = n % 1000000
+    let raw = "${v}"
+    let pad = if raw.len() >= 6 { "" } else if raw.len() == 5 { "0" } else if raw.len() == 4 { "00" } else if raw.len() == 3 { "000" } else if raw.len() == 2 { "0000" } else if raw.len() == 1 { "00000" } else { "000000" }
+    "${pad}${raw}"
+}
+
+pub fn new_code() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(4)?
+    let n = raw[0].to_u64() * 16777216 + raw[1].to_u64() * 65536 + raw[2].to_u64() * 256 + raw[3].to_u64()
+    format_code(n)
+}
+
+pub fn code_hash(email: str, purpose: str, code: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str("${purpose}:${email}:${code}").view_of())
+    std.enc.hex_str(digest[..])
+}
+
+pub fn valid_format(code: str) -> bool {
+    if code.len() != 6 { return false }
+    for c in code.chars() {
+        let u: u32 = c
+        if u < 48 || u > 57 { return false }
+    }
+    true
+}
+
+pub fn hash_matches(expected: str, actual: str) -> bool {
+    if expected.len() != actual.len() { return false }
+    let diff: u64 = 0
+    for i in 0..expected.len() {
+        diff = diff | (expected.byte(i) ^ actual.byte(i)).to_u64()
+    }
+    diff == 0
+}
+
+test "otp format pads to six digits" {
+    assert format_code(0) == "000000"
+    assert format_code(42) == "000042"
+    assert format_code(123456) == "123456"
+    assert format_code(1234567) == "234567"
+    assert valid_format("012345")
+    assert !valid_format("12345")
+    assert !valid_format("12345a")
+}
+
+test "otp hash is purpose and email bound" {
+    let h = code_hash("a@example.com", "verify", "123456")
+    assert h.len() == 64
+    assert h != code_hash("a@example.com", "reset", "123456")
+    assert h != code_hash("b@example.com", "verify", "123456")
+    assert hash_matches(h, h.clone())
+    assert !hash_matches(h, code_hash("a@example.com", "verify", "654321"))
+}

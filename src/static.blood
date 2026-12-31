@@ -21,6 +21,8 @@ pub fn asset_path(route_id: u32) -> str {
         4 => "web/manifest.webmanifest"
         5 => "web/sw.js"
         6 => "web/icon.svg"
+        20 => "web/admin.html"
+        21 => "web/js/admin.js"
         _ => ""
     }
 }

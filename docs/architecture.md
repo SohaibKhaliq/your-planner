@@ -134,3 +134,22 @@ silently overwriting another device's changes.
 | `PUBLIC_URL` | no | `https://…` also enables `Secure` cookies |
 | `SESSION_DAYS` | no (30) | Session lifetime |
 | `SUPABASE_URL` | no | Informational only; no service-role key is ever used |
+
+
+## v1.3.0 additions
+
+- `src/otp.blood` — 6-digit email codes: generation, SHA-256 hashing bound
+  to email+purpose, 10-minute expiry, 5-attempt cap, 60s resend cooldown.
+  Plaintext codes exist only in the email and user input; never logged.
+- `src/mail.blood` — branded HTML+text templates and a minimal SMTP
+  submission client over Blood TLS (`tls`/`tls.io`): implicit TLS (465),
+  STARTTLS (587), AUTH LOGIN never over plain connections unless the
+  operator sets `SMTP_ALLOW_PLAIN=1` (local relays). No SMTP configured
+  means accounts work with verification skipped.
+- Admin: `/admin` page + `/api/admin/*` (stats, user list/search/paginate,
+  detail, disable/enable/delete/reset/verify, audit log). Authorization is
+  server-side on every call (`ADMIN_EMAILS` or `users.role = 'admin'`),
+  mutations are CSRF-guarded, and responses contain metadata only — never
+  password hashes or planner content.
+- Migrations stay idempotent: `users` gains `email_verified_at`,
+  `disabled_at`, `role`; new `otp_codes` and `admin_audit` tables.

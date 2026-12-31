@@ -1,0 +1,398 @@
+namespace your_planner.mail
+
+// Mail module: branded templates + a minimal SMTP submission client.
+//
+// Blood has no SMTP package, so this speaks SMTP directly over a socket,
+// with TLS from Blood's own `tls`/`tls.io` packages (never hand-rolled
+// crypto). Modes: implicit TLS (465), STARTTLS upgrade (587), or plain
+// only when the operator explicitly allows it (local relays). AUTH LOGIN
+// is never sent over a plain connection unless SMTP_ALLOW_PLAIN=1.
+// Blood's TLS is pre-alpha/unaudited — see README security note.
+// When SMTP is not configured, send() returns false and callers degrade
+// gracefully (accounts still work; verification is skipped).
+
+pub struct Mail {
+    pub to: str
+    pub subject: str
+    pub text: str
+    pub html: str
+}
+
+fn clean_header(value: str) -> str {
+    value.replace("\r", " ").replace("\n", " ").trim()
+}
+
+pub fn dot_stuff(body: str) -> str {
+    let out = ""
+    for line in body.split("\n") {
+        if line.starts_with(".") { out = "${out}." }
+        out = "${out}${line}\n"
+    }
+    out
+}
+
+fn shell_html(title: str, inner: str) -> str {
+    "<!doctype html><html><body style=\"margin:0;padding:24px;background:#1c141d;font-family:Arial,Helvetica,sans-serif\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\"><table role=\"presentation\" width=\"520\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:520px;background:#2a1e2e;border:1px solid #4a3550;border-radius:18px\"><tr><td style=\"padding:28px 32px 8px\"><div style=\"color:#f78658;font-size:13px;letter-spacing:2px;text-transform:uppercase\">Your Planner</div><h1 style=\"color:#fdf4f8;font-size:26px;margin:10px 0 6px\">${title}</h1></td></tr><tr><td style=\"padding:8px 32px 28px;color:#e8d8e4;font-size:15px;line-height:1.6\">${inner}</td></tr><tr><td style=\"padding:16px 32px;border-top:1px solid #4a3550;color:#b79fb4;font-size:12px\">Free forever, no card. Guest mode needs no account at all.</td></tr></table></td></tr></table></body></html>"
+}
+
+fn code_block(code: str) -> str {
+    "<div style=\"margin:18px 0;padding:16px;text-align:center;background:#1c141d;border:1px solid #f02d7d;border-radius:14px\"><span style=\"color:#ffffff;font-size:34px;letter-spacing:8px;font-weight:bold\">${code}</span></div>"
+}
+
+pub fn verify_mail(to: str, code: str) -> Mail {
+    Mail {
+        to: to.clone(),
+        subject: "Your Planner verification code: ${code}",
+        text: "Welcome to Your Planner.\n\nYour verification code is ${code}. It expires in 10 minutes.\n\nIf you did not create this account, ignore this email.\n",
+        html: shell_html("Verify your email", "<p>Welcome to Your Planner. Enter this code to verify your email:</p>${code_block(code)}<p>It expires in 10 minutes. If you did not create this account, ignore this email.</p>"),
+    }
+}
+
+pub fn reset_mail(to: str, code: str) -> Mail {
+    Mail {
+        to: to.clone(),
+        subject: "Your Planner password reset code: ${code}",
+        text: "You asked to reset your Your Planner password.\n\nYour reset code is ${code}. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email — your password stays unchanged.\n",
+        html: shell_html("Reset your password", "<p>You asked to reset your Your Planner password. Enter this code:</p>${code_block(code)}<p>It expires in 10 minutes. If you did not ask for this, ignore this email — your password stays unchanged.</p>"),
+    }
+}
+
+pub fn welcome_mail(to: str, name: str, public_url: str) -> Mail {
+    let who = if name.trim().is_empty() { "there" } else { name.trim() }
+    let link = if public_url.is_empty() { "" } else { "<p><a href=\"${public_url}\" style=\"color:#f78658\">Open Your Planner</a></p>" }
+    Mail {
+        to: to.clone(),
+        subject: "Welcome to Your Planner",
+        text: "Hi ${who},\n\nYour account is ready. Your planner now syncs across devices, and it is free forever — no card, no trial clock.\n\n${public_url}\n",
+        html: shell_html("Welcome to Your Planner", "<p>Hi ${who}, your account is ready. Your planner now syncs across devices — free forever, no card, no trial clock.</p>${link}"),
+    }
+}
+
+pub fn mime_message(from: str, mail: Mail, boundary: str) -> str {
+    let f = clean_header(from)
+    let t = clean_header(mail.to)
+    let subject = clean_header(mail.subject)
+    "From: Your Planner <${f}>\r\nTo: <${t}>\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"${boundary}\"\r\n\r\n--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${mail.text}\r\n--${boundary}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${mail.html}\r\n--${boundary}--\r\n"
+}
+
+// ---- transport ----
+
+enum Conn {
+    Plain { fd: std.os.Fd, buf: str }
+    Tls { stream: tls.io.Stream, buf: str }
+}
+
+fn conn_buf(c: Conn) -> str {
+    match c {
+        .Plain { fd: _, buf } => buf.clone(),
+        .Tls { stream: _, buf } => buf.clone(),
+    }
+}
+
+fn conn_with_buf(move c: Conn, move buf: str) -> Conn {
+    match move c {
+        .Plain { fd, buf: _ } => .Plain { fd: move fd, buf: buf },
+        .Tls { stream, buf: _ } => .Tls { stream: move stream, buf: buf },
+    }
+}
+
+fn sleep_ms(ms: u64) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.nanos(ms * 1000000))
+}
+
+// Reads more bytes into the buffer. Returns (conn, got_data).
+fn conn_read_more(move c: Conn) -> (Conn, bool) needs { std.sys.Net, tls.Tls, std.sys.Clock } {
+    match move c {
+        .Plain { fd, buf } => {
+            let bytes = std.bytes.Bytes.new()
+            let n = std.sys.Net.recv_upto(fd, mut bytes, 8192) ?? 0
+            if n == 0 {
+                sleep_ms(20)
+                return (.Plain { fd: move fd, buf: buf }, false)
+            }
+            let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+            (.Plain { fd: move fd, buf: "${buf}${text}" }, true)
+        }
+        .Tls { stream, buf } => {
+            let bytes = std.bytes.Bytes.new()
+            let (next, flow) = tls.io.Stream.read(move stream, mut bytes)
+            match flow {
+                .Moved { n: _ } => {
+                    let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+                    (.Tls { stream: move next, buf: "${buf}${text}" }, true)
+                }
+                _ => {
+                    sleep_ms(20)
+                    (.Tls { stream: move next, buf: buf }, false)
+                }
+            }
+        }
+    }
+}
+
+fn conn_write(move c: Conn, data: str) -> (Conn, bool) needs { std.sys.Net, tls.Tls, std.sys.Clock } {
+    match move c {
+        .Plain { fd, buf } => {
+            let ok = try { std.sys.Net.send(fd, std.bytes.of_str(data).view_of())?; true } catch { _ => false }
+            (.Plain { fd: move fd, buf: buf }, ok)
+        }
+        .Tls { stream, buf } => {
+            let current = move stream
+            let sent: u64 = 0
+            let total = data.len()
+            let tries: u64 = 0
+            while sent < total && tries < 250 {
+                let chunk = data[sent..total].clone()
+                let (next, flow) = tls.io.Stream.write(move current, std.bytes.of_str(chunk).view_of())
+                current = move next
+                match flow {
+                    .Moved { n } => { sent = sent + n }
+                    .Blocked => { sleep_ms(20) }
+                    _ => { return (.Tls { stream: move current, buf: buf }, false) }
+                }
+                tries = tries + 1
+            }
+            (.Tls { stream: move current, buf: buf }, sent >= total)
+        }
+    }
+}
+
+fn conn_encrypted(c: Conn) -> bool {
+    match c {
+        .Tls { stream: _, buf: _ } => true,
+        .Plain { fd: _, buf: _ } => false,
+    }
+}
+
+fn conn_close(move c: Conn) needs { std.sys.Net, tls.Tls } {
+    match move c {
+        .Plain { fd, buf: _ } => std.sys.Net.close_quiet(move fd),
+        .Tls { stream, buf: _ } => tls.io.Stream.close(move stream),
+    }
+}
+
+// Waits for a complete SMTP reply (final line "NNN " or bare "NNN").
+// Returns (conn, code) with code 0 on timeout/close.
+fn read_reply(move c: Conn) -> (Conn, u64) needs { std.sys.Net, tls.Tls, std.sys.Clock } {
+    let current = move c
+    let idle: u64 = 0
+    while idle < 500 {
+        let buf = conn_buf(current)
+        let lines = buf.split("\n")
+        let consumed: u64 = 0
+        let final_code: u64 = 0
+        for line in lines {
+            let clean = line.trim()
+            if clean.len() >= 3 {
+                let code = std.num.parse_u64(clean[0..3].clone()) ?? 0
+                if code > 0 && (clean.len() == 3 || clean.byte(3) == 32) {
+                    final_code = code
+                }
+            }
+            consumed = consumed + line.len() + 1
+            if final_code > 0 { break }
+        }
+        if final_code > 0 {
+            let rest = if consumed < buf.len() { buf[consumed..buf.len()].clone() } else { "" }
+            current = conn_with_buf(move current, move rest)
+            return (move current, final_code)
+        }
+        let (next, got) = conn_read_more(move current)
+        current = move next
+        if got { idle = 0 } else { idle = idle + 1 }
+    }
+    (move current, 0)
+}
+
+fn command(move c: Conn, line: str) -> (Conn, u64) needs { std.sys.Net, tls.Tls, std.sys.Clock } {
+    let (next, ok) = conn_write(move c, "${line}\r\n")
+    if ok is false { return (move next, 0) }
+    read_reply(move next)
+}
+
+fn tls_upgrade(move fd: std.os.Fd, host: str, ca_file: str) -> Option<tls.io.Stream> needs { std.sys.Net, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio } {
+    let name = try { tls.ServerName.parse(host)? } catch { _ => { std.sys.Net.close_quiet(move fd); return .None } }
+    let roots = if ca_file.is_empty() {
+        try { tls.TrustStore.system()? } catch { _ => { std.sys.Net.close_quiet(move fd); return .None } }
+    } else {
+        let pem = std.sys.Fs.read(ca_file) ?? []
+        if pem.is_empty() { std.sys.Net.close_quiet(move fd); return .None }
+        try { tls.TrustStore.from_pem(pem.view_of())? } catch { _ => { std.sys.Net.close_quiet(move fd); return .None } }
+    }
+    let raw = std.sys.Random.bytes(32) ?? []
+    if raw.len() < 32 { std.sys.Net.close_quiet(move fd); return .None }
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32 { seed[i] = raw[i] }
+    let cfg = tls.ClientConfig { server_name: name, roots: move roots }
+    let now_ms = std.sys.Clock.now() / 1000000
+    let hs = try {
+        tls.io.Handshake.client(move cfg, move fd, seed, std.sys.Clock.wall(), now_ms, 15000)?
+    } catch { _ => return .None }
+    let current = move hs
+    let tries: u64 = 0
+    while tries < 750 {
+        let now = std.sys.Clock.now() / 1000000
+        let drive = try { tls.io.Handshake.drive(move current, now)? } catch { _ => return .None }
+        match move drive {
+            .Open { stream } => return .Some(move stream),
+            .Waiting { hs: waiting } => {
+                current = move waiting
+                sleep_ms(20)
+            }
+        }
+        tries = tries + 1
+    }
+    tls.io.Handshake.close(move current)
+    .None
+}
+
+fn connect_plain(cfg: your_planner.config.Config) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Dns } {
+    let addrs = try { std.sys.Dns.resolve(cfg.smtp_host)? } catch { _ => return .None }
+    for addr in addrs {
+        let ip = try { std.sys.Ipv4Addr.parse(addr)? } catch { _ => continue }
+        let timeout = std.os.Timespec { sec: 10, nsec: 0 }
+        let fd = try {
+            std.sys.Net.connect(std.sys.SocketAddr.v4(ip, cfg.smtp_port), .Some(timeout))?
+        } catch { _ => continue }
+        let _ = try { std.sys.Net.set_nonblocking(fd, true)?; true } catch { _ => false }
+        return .Some(move fd)
+    }
+    .None
+}
+
+fn ehlo_name(cfg: your_planner.config.Config) -> str {
+    let from = cfg.smtp_from
+    let at = from.find("@") ?? from.len()
+    if at + 1 < from.len() { return from[at + 1..from.len()].clone() }
+    "localhost"
+}
+
+// Sends one mail. Returns false (never throws) on any failure; the caller
+// decides how to degrade. Secrets and codes are never logged here.
+fn log_stage(stage: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("your-planner mail: ${stage}")
+}
+
+pub fn send(cfg: your_planner.config.Config, mail: Mail) -> bool needs { std.sys.Net, std.sys.Dns, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio } {
+    if !your_planner.config.smtp_enabled(cfg) { return false }
+    let fd = match move connect_plain(cfg) {
+        .Some(open_fd) => move open_fd,
+        .None => return false,
+    }
+    let conn: Conn = .Plain { fd: move fd, buf: "" }
+    if cfg.smtp_mode == "implicit" {
+        // Take the fd back out for the TLS handshake.
+        match move conn {
+            .Plain { fd: raw, buf: _ } => {
+                match move tls_upgrade(move raw, cfg.smtp_host, cfg.smtp_ca_file) {
+                    .Some(stream) => { conn = .Tls { stream: move stream, buf: "" } }
+                    .None => { log_stage("tls handshake failed"); return false },
+                }
+            }
+            .Tls { stream, buf } => { conn = .Tls { stream: move stream, buf: buf } }
+        }
+    }
+    let (c1, greeting) = read_reply(move conn)
+    conn = move c1
+    if greeting != 220 { log_stage("bad greeting"); conn_close(move conn); return false }
+    let (c2, ehlo) = command(move conn, "EHLO ${ehlo_name(cfg)}")
+    conn = move c2
+    if ehlo != 250 { log_stage("ehlo refused"); conn_close(move conn); return false }
+    if cfg.smtp_mode == "starttls" {
+        let (c3, tls_reply) = command(move conn, "STARTTLS")
+        conn = move c3
+        if tls_reply != 220 { log_stage("starttls refused"); conn_close(move conn); return false }
+        match move conn {
+            .Plain { fd: raw, buf: _ } => {
+                match move tls_upgrade(move raw, cfg.smtp_host, cfg.smtp_ca_file) {
+                    .Some(stream) => { conn = .Tls { stream: move stream, buf: "" } }
+                    .None => { log_stage("tls handshake failed"); return false },
+                }
+            }
+            .Tls { stream, buf } => { conn = .Tls { stream: move stream, buf: buf } }
+        }
+        let (c4, ehlo2) = command(move conn, "EHLO ${ehlo_name(cfg)}")
+        conn = move c4
+        if ehlo2 != 250 { conn_close(move conn); return false }
+    }
+    let encrypted = conn_encrypted(conn)
+    if !cfg.smtp_user.is_empty() {
+        if !encrypted && cfg.smtp_mode != "plain-allowed" {
+            conn_close(move conn)
+            return false
+        }
+        let (c5, auth) = command(move conn, "AUTH LOGIN")
+        conn = move c5
+        if auth != 334 { conn_close(move conn); return false }
+        let user_b64 = std.enc.base64_str(std.bytes.of_str(cfg.smtp_user).view_of(), .Standard)
+        let (c6, user_reply) = command(move conn, user_b64)
+        conn = move c6
+        if user_reply != 334 { conn_close(move conn); return false }
+        let pass_b64 = std.enc.base64_str(std.bytes.of_str(cfg.smtp_pass).view_of(), .Standard)
+        let (c7, pass_reply) = command(move conn, pass_b64)
+        conn = move c7
+        if pass_reply != 235 { log_stage("auth refused"); conn_close(move conn); return false }
+    }
+    let from = clean_header(cfg.smtp_from)
+    let (c8, mail_from) = command(move conn, "MAIL FROM:<${from}>")
+    conn = move c8
+    if mail_from != 250 { conn_close(move conn); return false }
+    let (c9, rcpt) = command(move conn, "RCPT TO:<${clean_header(mail.to)}>")
+    conn = move c9
+    if rcpt != 250 && rcpt != 251 { conn_close(move conn); return false }
+    let (c10, data_reply) = command(move conn, "DATA")
+    conn = move c10
+    if data_reply != 354 { conn_close(move conn); return false }
+    let boundary = "yp-${std.sys.Clock.now()}"
+    let body = dot_stuff(mime_message(cfg.smtp_from, mail, boundary).replace("\r\n", "\n"))
+    let (c11, sent) = conn_write(move conn, "${body}.\r\n")
+    conn = move c11
+    if sent is false { conn_close(move conn); return false }
+    let (c12, done) = read_reply(move conn)
+    conn = move c12
+    let (c13, _quit) = command(move conn, "QUIT")
+    conn_close(move c13)
+    done == 250
+}
+
+test "templates carry the code and brand" {
+    let m = verify_mail("a@example.com", "123456")
+    assert m.subject.contains("123456")
+    assert m.text.contains("123456")
+    assert m.html.contains("123456")
+    assert m.html.contains("Your Planner")
+    let r = reset_mail("a@example.com", "654321")
+    assert r.html.contains("654321")
+}
+
+test "mime headers are injection-safe and body dot-stuffed" {
+    let m = Mail { to: "a@example.com\r\nBcc: evil@example.com", subject: "Hi\nthere", text: ".hidden\nnormal", html: "<p>x</p>" }
+    let raw = mime_message("planner@example.com", m, "b1")
+    assert !raw.contains("\r\nBcc:")
+    assert raw.contains("multipart/alternative")
+    assert dot_stuff(".a\nb").starts_with("..a")
+}
+
+// Live SMTP integration test: runs only when YP_TEST_SMTP_HOST is set
+// (point it at a local fake server). Skipped in normal CI.
+test "live smtp send when configured" {
+    provide { std.sys.Host } {
+        let host = std.os.env("YP_TEST_SMTP_HOST") ?? ""
+        if host.is_empty() { return }
+        let port_raw = std.num.parse_u64(std.os.env("YP_TEST_SMTP_PORT") ?? "2525") ?? 2525
+        let cfg = your_planner.config.Config {
+            port: 8080, database_url: "", accounts_enabled: false, cookie_secure: false,
+            session_days: 30, supabase_url: "", public_url: "", admin_emails: "",
+            smtp_host: host, smtp_port: port_raw.to_u16(),
+            smtp_user: std.os.env("YP_TEST_SMTP_USER") ?? "",
+            smtp_pass: std.os.env("YP_TEST_SMTP_PASS") ?? "",
+            smtp_from: "planner@example.com",
+            smtp_mode: std.os.env("YP_TEST_SMTP_MODE") ?? "plain-allowed",
+            smtp_ca_file: std.os.env("YP_TEST_SMTP_CA") ?? "",
+            started_ns: 0,
+        }
+        provide { tls.Unaudited } {
+            assert send(cfg, verify_mail("user@example.com", "123456"))
+        }
+    }
+}

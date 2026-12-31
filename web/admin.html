@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Your Planner — Admin</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<style>
+.admin-wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
+.admin-head{display:flex;flex-wrap:wrap;gap:14px;align-items:end;justify-content:space-between}
+.admin-head h1{font-family:Oswald,Arial,sans-serif;font-size:44px;margin:6px 0}
+.eyebrow{color:var(--accent-2,#f78658);letter-spacing:2px;text-transform:uppercase;font-size:12px}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:22px 0}
+.stat-card,.panel{background:var(--surface,#2a1e2e);border:1px solid var(--border,#4a3550);border-radius:18px;padding:18px}
+.stat-card b{display:block;font-family:Oswald,Arial,sans-serif;font-size:34px}
+.stat-card span{opacity:.75;font-size:13px}
+.panel{margin:16px 0;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border,#4a3550);vertical-align:top}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;border:1px solid var(--border,#4a3550);font-size:12px}
+.badge.ok{border-color:#3ddc97;color:#3ddc97}.badge.bad{border-color:#f02d7d;color:#ff8fb8}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap}
+button,.btn{cursor:pointer;border-radius:999px;border:1px solid var(--border,#4a3550);background:transparent;color:inherit;padding:7px 14px;font:inherit}
+button:hover,.btn:hover{border-color:var(--accent,#f02d7d)}
+.btn-primary{background:linear-gradient(90deg,#f43f7f,#ff8a5c);color:#fff;border:0}
+input[type=search]{padding:10px 14px;border-radius:999px;border:1px solid var(--border,#4a3550);background:rgba(0,0,0,.25);color:inherit;min-width:min(320px,80vw)}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.muted{opacity:.72}.error{color:#ff8fb8}
+@media(max-width:640px){.admin-head h1{font-size:34px}th:nth-child(4),td:nth-child(4){display:none}}
+</style>
+</head>
+<body data-skin="plum">
+<main class="admin-wrap">
+  <div class="admin-head">
+    <div>
+      <div class="eyebrow">Your Planner · Admin</div>
+      <h1>Admin dashboard</h1>
+      <p class="muted" id="admin-who">Checking your session…</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn" href="/">Open planner</a>
+      <button type="button" id="refresh-btn">Refresh</button>
+    </div>
+  </div>
+  <div id="admin-error" class="error" role="alert"></div>
+  <section class="stat-grid" id="stats" aria-label="Statistics"></section>
+  <section class="panel" aria-label="Users">
+    <div class="toolbar">
+      <h2>Users</h2>
+      <div class="row-actions">
+        <label class="visually-hidden" for="search">Search users</label>
+        <input type="search" id="search" placeholder="Search email or name">
+        <button type="button" id="search-btn" class="btn-primary">Search</button>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>User</th><th>Status</th><th>Joined</th><th>Planner data</th><th>Sessions</th><th>Actions</th></tr></thead>
+      <tbody id="users-body"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+    </table>
+    <div class="toolbar" style="margin-top:12px">
+      <span class="muted" id="page-info"></span>
+      <div class="row-actions">
+        <button type="button" id="prev-btn">Previous</button>
+        <button type="button" id="next-btn">Next</button>
+      </div>
+    </div>
+    <p class="muted">Privacy: this dashboard shows account metadata only — never password hashes and never planner content.</p>
+  </section>
+  <section class="panel" aria-label="System health">
+    <h2>System</h2>
+    <div id="health" class="muted">Loading…</div>
+  </section>
+  <section class="panel" aria-label="Audit log">
+    <h2>Admin audit log</h2>
+    <table>
+      <thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Target</th></tr></thead>
+      <tbody id="audit-body"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<script src="js/admin.js"></script>
+</body>
+</html>

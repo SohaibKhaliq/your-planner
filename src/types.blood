@@ -7,6 +7,9 @@ pub struct User {
     pub id: i64
     pub email: str
     pub display_name: str
+    pub email_verified: bool = false
+    pub role: str = "user"
+    pub disabled: bool = false
 }
 
 pub struct StateDoc {
@@ -25,6 +28,8 @@ pub enum Outcome {
     Conflict
     RateLimited
     AccountsDisabled
+    Forbidden
+    NotFound
     ServerError
 }
 

@@ -10,6 +10,41 @@ pub struct Config {
     pub cookie_secure: bool
     pub session_days: u64
     pub supabase_url: str
+    pub public_url: str
+    pub admin_emails: str
+    pub smtp_host: str
+    pub smtp_port: u16
+    pub smtp_user: str
+    pub smtp_pass: str
+    pub smtp_from: str
+    pub smtp_mode: str
+    pub smtp_ca_file: str = ""
+    pub started_ns: u64
+}
+
+pub fn smtp_enabled(cfg: Config) -> bool {
+    !cfg.smtp_host.is_empty() && !cfg.smtp_from.is_empty()
+}
+
+// implicit = TLS from the first byte (465), starttls = upgrade (587),
+// plain = no TLS (local relays only; refused for AUTH unless the operator
+// explicitly sets SMTP_ALLOW_PLAIN=1, which maps to mode "plain-allowed").
+pub fn smtp_mode_for(port: u16, raw: str, allow_plain: bool) -> str {
+    let m = std.text.ascii_lower_str(raw.trim())
+    if m == "implicit" || m == "starttls" { return m }
+    if m == "plain" { return if allow_plain { "plain-allowed" } else { "plain" } }
+    if port == 465 { return "implicit" }
+    if port == 587 { return "starttls" }
+    if allow_plain { return "plain-allowed" }
+    "plain"
+}
+
+pub fn is_admin_email(cfg: Config, email: str) -> bool {
+    let target = std.text.ascii_lower_str(email.trim())
+    for part in cfg.admin_emails.split(",") {
+        if std.text.ascii_lower_str(part.trim()) == target && !target.is_empty() { return true }
+    }
+    false
 }
 
 fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
@@ -61,6 +96,9 @@ pub fn from_env() -> Config needs { std.sys.Env } {
         public_url.starts_with("https://")
     }
     let days = std.num.parse_u64(env_or("SESSION_DAYS", "30")) ?? 30
+    let smtp_port_raw = std.num.parse_u64(env_or("SMTP_PORT", "465")) ?? 465
+    let smtp_port = if smtp_port_raw == 0 || smtp_port_raw > 65535 { 465u16 } else { smtp_port_raw.to_u16() }
+    let allow_plain = env_or("SMTP_ALLOW_PLAIN", "") == "1"
     Config {
         port: port_from(env_or("PORT", "8080")),
         database_url: url.clone(),
@@ -68,6 +106,16 @@ pub fn from_env() -> Config needs { std.sys.Env } {
         cookie_secure: cookie_secure,
         session_days: if days == 0 { 30 } else { days },
         supabase_url: env_or("SUPABASE_URL", ""),
+        public_url: public_url,
+        admin_emails: env_or("ADMIN_EMAILS", ""),
+        smtp_host: env_or("SMTP_HOST", ""),
+        smtp_port: smtp_port,
+        smtp_user: env_or("SMTP_USER", ""),
+        smtp_pass: env_or("SMTP_PASS", ""),
+        smtp_from: env_or("SMTP_FROM", env_or("SMTP_USER", "")),
+        smtp_mode: smtp_mode_for(smtp_port, env_or("SMTP_MODE", ""), allow_plain),
+        smtp_ca_file: env_or("SMTP_CA_FILE", ""),
+        started_ns: 0,
     }
 }
 
@@ -89,4 +137,12 @@ test "sslmode appended once" {
     assert with_sslmode("postgres://h/db?x=1", "require") == "postgres://h/db?x=1&sslmode=require"
     assert with_sslmode("postgres://h/db?sslmode=disable", "require") == "postgres://h/db?sslmode=disable"
     assert with_sslmode("", "require") == ""
+}
+
+test "smtp mode from port" {
+    assert smtp_mode_for(465, "", false) == "implicit"
+    assert smtp_mode_for(587, "", false) == "starttls"
+    assert smtp_mode_for(25, "", false) == "plain"
+    assert smtp_mode_for(25, "", true) == "plain-allowed"
+    assert smtp_mode_for(587, "implicit", false) == "implicit"
 }

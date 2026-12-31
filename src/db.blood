@@ -15,6 +15,9 @@ pub struct UserRow {
     pub email: str
     pub password_hash: str
     pub display_name: str
+    pub role: str = "user"
+    pub verified: i64 = 0
+    pub disabled: i64 = 0
 }
 
 @derive(sql.Row)
@@ -39,6 +42,12 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)", [])?
     let _ = sql.exec("CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)", [])?
     let _ = sql.exec("CREATE TABLE IF NOT EXISTS planner_state (user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, state_json JSONB NOT NULL, version INT NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
+    let _ = sql.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ", [])?
+    let _ = sql.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ", [])?
+    let _ = sql.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS otp_codes (id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL, purpose TEXT NOT NULL, code_hash TEXT NOT NULL, attempts INT NOT NULL DEFAULT 0, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS otp_codes_email_idx ON otp_codes(email, purpose)", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS admin_audit (id BIGSERIAL PRIMARY KEY, admin_email TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now())", [])?
     let _ = sql.exec("CREATE TABLE IF NOT EXISTS auth_attempts (attempt_key TEXT PRIMARY KEY, window_start TIMESTAMPTZ NOT NULL DEFAULT now(), attempts INT NOT NULL DEFAULT 0)", [])?
 }
 
@@ -52,7 +61,7 @@ pub fn create_user(email: str, password_hash: str, display_name: str) -> i64 nee
 
 pub fn find_user_by_email(email: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<UserRow>(
-        "SELECT id, email, password_hash, display_name FROM users WHERE email = ?",
+        "SELECT id, email, password_hash, display_name, role, (email_verified_at IS NOT NULL)::int AS verified, (disabled_at IS NOT NULL)::int AS disabled FROM users WHERE email = ?",
         [sql.text(email)],
     )?
 }
@@ -66,7 +75,7 @@ pub fn create_session(token_hash: str, user_id: i64, days: u64) needs { sql.Db }
 
 pub fn find_session_user(token_hash: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<UserRow>(
-        "SELECT u.id AS id, u.email AS email, u.password_hash AS password_hash, u.display_name AS display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > now()",
+        "SELECT u.id AS id, u.email AS email, u.password_hash AS password_hash, u.display_name AS display_name, u.role AS role, (u.email_verified_at IS NOT NULL)::int AS verified, (u.disabled_at IS NOT NULL)::int AS disabled FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > now() AND u.disabled_at IS NULL",
         [sql.text(token_hash)],
     )?
 }
@@ -104,4 +113,157 @@ pub fn bump_attempt(key: str, limit: i64, window_seconds: i64) -> bool needs { s
         [sql.text(key), sql.int(window_seconds), sql.int(window_seconds)],
     )?
     row.attempts <= limit
+}
+
+// ---- v1.3.0: verification, OTP, admin ----
+
+@derive(sql.Row)
+pub struct AdminUserRow {
+    pub id: i64
+    pub email: str
+    pub display_name: str
+    pub role: str
+    pub verified: i64
+    pub disabled: i64
+    pub created_at: str
+    pub state_bytes: i64
+    pub sessions: i64
+}
+
+@derive(sql.Row)
+pub struct StatsRow {
+    pub users_total: i64
+    pub users_verified: i64
+    pub users_disabled: i64
+    pub new_7d: i64
+    pub new_30d: i64
+    pub active_sessions: i64
+    pub states_count: i64
+    pub states_bytes: i64
+}
+
+@derive(sql.Row)
+pub struct OtpRow {
+    pub id: i64
+    pub code_hash: str
+    pub attempts: i64
+    pub fresh: i64
+}
+
+@derive(sql.Row)
+pub struct AuditRow {
+    pub id: i64
+    pub admin_email: str
+    pub action: str
+    pub target: str
+    pub created_at: str
+}
+
+pub fn mark_email_verified(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ?", [sql.int(user_id)])?
+}
+
+pub fn update_display_name(user_id: i64, name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE users SET display_name = ? WHERE id = ?", [sql.text(name), sql.int(user_id)])?
+}
+
+pub fn update_password_hash(user_id: i64, hash: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE users SET password_hash = ? WHERE id = ?", [sql.text(hash), sql.int(user_id)])?
+}
+
+pub fn delete_user(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM users WHERE id = ?", [sql.int(user_id)])?
+}
+
+pub fn delete_user_sessions(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM sessions WHERE user_id = ?", [sql.int(user_id)])?
+}
+
+pub fn set_user_disabled(user_id: i64, disabled: bool) needs { sql.Db } fails { sql.Error } {
+    if disabled {
+        let _ = sql.exec("UPDATE users SET disabled_at = now() WHERE id = ?", [sql.int(user_id)])?
+        let _ = sql.exec("DELETE FROM sessions WHERE user_id = ?", [sql.int(user_id)])?
+    } else {
+        let _ = sql.exec("UPDATE users SET disabled_at = NULL WHERE id = ?", [sql.int(user_id)])?
+    }
+}
+
+pub fn set_user_role(user_id: i64, role: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE users SET role = ? WHERE id = ?", [sql.text(role), sql.int(user_id)])?
+}
+
+// Creates an OTP row; returns false when a code for this email+purpose was
+// created inside the cooldown window (resend throttle).
+pub fn create_otp(email: str, purpose: str, code_hash: str, cooldown_seconds: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let recent = sql.query_opt<CountRow>(
+        "SELECT count(*)::bigint AS attempts FROM otp_codes WHERE email = ? AND purpose = ? AND created_at > now() - (? * interval '1 second')",
+        [sql.text(email), sql.text(purpose), sql.int(cooldown_seconds)],
+    )?
+    if recent is .Some(r) {
+        if r.attempts > 0 { return false }
+    }
+    let _ = sql.exec("DELETE FROM otp_codes WHERE email = ? AND purpose = ?", [sql.text(email), sql.text(purpose)])?
+    let _ = sql.exec(
+        "INSERT INTO otp_codes(email, purpose, code_hash, expires_at) VALUES(?, ?, ?, now() + interval '10 minutes')",
+        [sql.text(email), sql.text(purpose), sql.text(code_hash)],
+    )?
+    true
+}
+
+pub fn find_otp(email: str, purpose: str) -> Option<OtpRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<OtpRow>(
+        "SELECT id, code_hash, attempts, (expires_at > now())::int AS fresh FROM otp_codes WHERE email = ? AND purpose = ? ORDER BY id DESC LIMIT 1",
+        [sql.text(email), sql.text(purpose)],
+    )?
+}
+
+pub fn bump_otp_attempts(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", [sql.int(id)])?
+}
+
+pub fn delete_otp(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM otp_codes WHERE id = ?", [sql.int(id)])?
+}
+
+pub fn admin_stats() -> StatsRow needs { sql.Db } fails { sql.Error } {
+    sql.query_one<StatsRow>(
+        "SELECT (SELECT count(*) FROM users)::bigint AS users_total, (SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL)::bigint AS users_verified, (SELECT count(*) FROM users WHERE disabled_at IS NOT NULL)::bigint AS users_disabled, (SELECT count(*) FROM users WHERE created_at > now() - interval '7 days')::bigint AS new_7d, (SELECT count(*) FROM users WHERE created_at > now() - interval '30 days')::bigint AS new_30d, (SELECT count(*) FROM sessions WHERE expires_at > now())::bigint AS active_sessions, (SELECT count(*) FROM planner_state)::bigint AS states_count, (SELECT COALESCE(sum(octet_length(state_json::text)),0) FROM planner_state)::bigint AS states_bytes",
+        [],
+    )?
+}
+
+pub fn admin_list_users(search: str, limit: i64, offset: i64) -> Vec<AdminUserRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<AdminUserRow>(
+        "SELECT u.id AS id, u.email AS email, u.display_name AS display_name, u.role AS role, (u.email_verified_at IS NOT NULL)::int AS verified, (u.disabled_at IS NOT NULL)::int AS disabled, to_char(u.created_at, 'YYYY-MM-DD') AS created_at, COALESCE(octet_length(s.state_json::text),0)::bigint AS state_bytes, (SELECT count(*) FROM sessions x WHERE x.user_id = u.id AND x.expires_at > now())::bigint AS sessions FROM users u LEFT JOIN planner_state s ON s.user_id = u.id WHERE (? = '' OR u.email ILIKE '%' || ? || '%' OR u.display_name ILIKE '%' || ? || '%') ORDER BY u.id DESC LIMIT ? OFFSET ?",
+        [sql.text(search), sql.text(search), sql.text(search), sql.int(limit), sql.int(offset)],
+    )?
+}
+
+pub fn admin_count_users(search: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let row = sql.query_one<CountRow>(
+        "SELECT count(*)::bigint AS attempts FROM users WHERE (? = '' OR email ILIKE '%' || ? || '%' OR display_name ILIKE '%' || ? || '%')",
+        [sql.text(search), sql.text(search), sql.text(search)],
+    )?
+    row.attempts
+}
+
+pub fn admin_user_detail(user_id: i64) -> Option<AdminUserRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<AdminUserRow>(
+        "SELECT u.id AS id, u.email AS email, u.display_name AS display_name, u.role AS role, (u.email_verified_at IS NOT NULL)::int AS verified, (u.disabled_at IS NOT NULL)::int AS disabled, to_char(u.created_at, 'YYYY-MM-DD') AS created_at, COALESCE(octet_length(s.state_json::text),0)::bigint AS state_bytes, (SELECT count(*) FROM sessions x WHERE x.user_id = u.id AND x.expires_at > now())::bigint AS sessions FROM users u LEFT JOIN planner_state s ON s.user_id = u.id WHERE u.id = ?",
+        [sql.int(user_id)],
+    )?
+}
+
+pub fn audit(admin_email: str, action: str, target: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "INSERT INTO admin_audit(admin_email, action, target) VALUES(?, ?, ?)",
+        [sql.text(admin_email), sql.text(action), sql.text(target)],
+    )?
+}
+
+pub fn audit_list(limit: i64) -> Vec<AuditRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<AuditRow>(
+        "SELECT id, admin_email, action, target, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM admin_audit ORDER BY id DESC LIMIT ?",
+        [sql.int(limit)],
+    )?
 }

@@ -3,6 +3,34 @@
 All notable changes to Your Planner are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.3.0] - 2026-12-31
+
+- Free SaaS launch: "Free forever, no card" clarity in the demo banner,
+  account card, Settings pricing card, and footer. Guest demo stays.
+- Guest first visit now shows rich demo data (plan, Top 3, habit streaks
+  23/41/12/6, goals with metrics, key dates, balance, journal) with a
+  Demo data banner, Start blank / Keep exploring, and Restore demo /
+  Start blank in Settings. Existing saved data is never overwritten.
+- Email verification and password reset by 6-digit code over SMTP
+  (Blood TLS, implicit 465 / STARTTLS 587, branded HTML+text templates,
+  hashed codes, 10-minute expiry, attempt and resend limits, no user
+  enumeration). Welcome email on verification. Without SMTP, accounts
+  work and verification is skipped gracefully.
+- Account settings: display name, verified status + resend, change
+  password, export data, delete account.
+- Admin dashboard at `/admin` (ADMIN_EMAILS): stats, searchable user
+  list, disable/enable/delete/reset/verify, system health, audit log.
+  Metadata only — never password hashes or planner content.
+- Feature audit fixes: frequency-aware habit streaks, multiple key dates
+  on one day, month-label jump navigation, goal catch-up/next actions on
+  cards, metric history and guards, ICS unfolding/unescaping/validation
+  and no goal-event re-import, quoted-CSV fitness import with date
+  validation, stricter backup validation, BYO API key no longer exported
+  or synced, complete reset coverage, theme/accent settings apply,
+  shared-skin de-duplication, contrast guard includes muted text,
+  notification de-duplication, duplicate balance-area guard.
+- README overhaul for Blood discovery; `/api/features` reports 25 skins.
+
 ## [1.2.1] - 2026-12-31
 
 - Exactness polish against the reference design: default wordmark is

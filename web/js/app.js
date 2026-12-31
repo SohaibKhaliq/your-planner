@@ -1,6 +1,6 @@
 "use strict";
 /*
- * Your Planner v1.2.1 — free and open source under GPL-3.0.
+ * Your Planner v1.3.0 — free and open source under GPL-3.0.
  * Copyright (C) 2026 Sohaib Khaliq
  * Guest mode stores data locally in the browser (localStorage).
  * Optional accounts sync the planner document to the server (PostgreSQL).
@@ -59,7 +59,7 @@ function defaultState() {
       theme: "system", accent: "green", weekStart: "monday", timeFormat: "24",
       waterUnit: "glasses", weightUnit: "kg", distanceUnit: "km",
       waterTarget: 8, reviewDay: "sunday", notifications: false,
-      hidden: {}, displayName: "", skinId: "plum", skinChosen: false, uiV12: true, customSkins: [], font: "system",
+      hidden: {}, displayName: "", skinId: "plum", skinChosen: false, uiV12: true, customSkins: [], font: "system", demoSeed: false, demoEdited: false, accentChosen: false,
       fontScale: 1, radius: 18, density: "comfortable", cardStyle: "bordered",
       bgStyle: "solid", autoSkin: { enabled: false, daySkin: "light", nightSkin: "midnight", dayStart: "07:00", nightStart: "19:00" },
       perViewAccents: {}
@@ -123,12 +123,118 @@ function mergeState(parsed) {
   if (!base.monthFocus) base.monthFocus = {};
   return base;
 }
+/* Rich guest demo: first visit (no sign-up, no saved state) shows the planner
+   alive, exactly like the screenshots. Dates are relative to today/2027 so it
+   never goes stale. Existing saved state is never overwritten; the demo is
+   fully editable, persists locally, and can be reset or replaced with a
+   blank planner in Settings. */
+function demoState() {
+  var st = defaultState();
+  var today = todayKey();
+  function ago(n) { return addDays(today, -n); }
+  function inYear(month, day) { return YEAR + "-" + pad(month) + "-" + pad(day); }
+  st.settings.demoSeed = true;
+  st.settings.demoEdited = false;
+  st.settings.displayName = "Alex";
+  st.focus[today] = "Finish the proposal";
+  st.plan[today] = [
+    { id: uid(), text: "Stretch for five minutes", category: "Health", time: "07:00", done: true },
+    { id: uid(), text: "Deep work: proposal draft", category: "Work", time: "09:00", done: false },
+    { id: uid(), text: "Call Dad", category: "Family", time: "", done: false },
+    { id: uid(), text: "Book cabin for February", category: "Travel", time: "", done: false },
+    { id: uid(), text: "Read 10 pages", category: "Growth", time: "", done: false }
+  ];
+  st.top3[today] = [
+    { id: uid(), text: "Finish the proposal", done: true },
+    { id: uid(), text: "Book the cabin for February", done: true },
+    { id: uid(), text: "Call Dad", done: false }
+  ];
+  st.habits = [
+    { id: "demo-h1", text: "Walk after dinner", category: "Health", freq: "daily", freqCount: 7 },
+    { id: "demo-h2", text: "Ask one good question", category: "Learning", freq: "daily", freqCount: 7 },
+    { id: "demo-h3", text: "First hour without phone", category: "Health", freq: "weekdays", freqCount: 5 },
+    { id: "demo-h4", text: "Write one idea down", category: "Growth", freq: "daily", freqCount: 7 }
+  ];
+  var streakLens = { "demo-h1": 23, "demo-h2": 41, "demo-h3": 16, "demo-h4": 7 };
+  Object.keys(streakLens).forEach(function (hid) {
+    for (var i = 0; i < streakLens[hid]; i++) {
+      var k = ago(i);
+      if (!st.habitLog[k]) st.habitLog[k] = {};
+      st.habitLog[k][hid] = true;
+    }
+  });
+  /* demo-h4 not ticked today yet, so the card shows 3 of 4 */
+  if (st.habitLog[today]) delete st.habitLog[today]["demo-h4"];
+  var waterSeries = [6, 7, 5, 8, 6, 7, 5], sleepSeries = [7.2, 6.8, 7.6, 7.0, 8.1, 7.4, 7.6];
+  var moveSeries = [25, 40, 15, 55, 30, 45, 35], moodSeries = ["Good", "Okay", "Good", "Good", "Great", "Good", "Good"];
+  for (var d = 6; d >= 0; d--) {
+    var dk = ago(d), idx = 6 - d;
+    st.water[dk] = waterSeries[idx];
+    st.sleep[dk] = sleepSeries[idx];
+    st.movement[dk] = moveSeries[idx];
+    st.movementType[dk] = idx % 2 ? "Run" : "Walk";
+    st.mood[dk] = moodSeries[idx];
+    st.energy[dk] = String(3 + (idx % 3));
+    if (d > 0) {
+      st.plan[dk] = [
+        { id: uid(), text: "Morning stretch", category: "Health", time: "07:00", done: true },
+        { id: uid(), text: "Deep work block", category: "Work", time: "09:00", done: idx % 3 !== 0 },
+        { id: uid(), text: "Read 10 pages", category: "Growth", time: "", done: true }
+      ];
+      st.gratitude[dk] = ["A quiet morning.", "Coffee with a friend.", "Finished a hard task.", "Sunshine on the walk.", "A good conversation.", "Progress, however small."][idx] || "";
+    }
+  }
+  st.gratitude[today] = "Signed up for the race. No backing out now.";
+  st.notes[today] = "Proposal draft is nearly there. Cabin prices drop midweek — book Thursday.";
+  st.wins[today] = ["Sent the first draft"];
+  st.braindump = [
+    { id: uid(), text: "Gift for Sam", tag: "Top 3" },
+    { id: uid(), text: "Passport renewal", tag: "Top 3" }
+  ];
+  st.keyDates = [
+    { id: uid(), date: inYear(1, 16), label: "Winter cabin weekend", category: "Travel", color: "#f78658" },
+    { id: uid(), date: inYear(2, 13), label: "Sunrise hike", category: "Health", color: "#f02d7d" },
+    { id: uid(), date: inYear(4, 10), label: "Spring trip with family", category: "Travel", color: "#af8cf1" },
+    { id: uid(), date: inYear(6, 5), label: "Savings milestone", category: "Money", color: "#ffc24b" },
+    { id: uid(), date: inYear(9, 12), label: "Book club finale", category: "Growth", color: "#f395c5" },
+    { id: uid(), date: inYear(10, 16), label: "Finish a race that scares me", category: "Health", color: "#f02d7d" },
+    { id: uid(), date: inYear(12, 24), label: "Family dinner", category: "Family", color: "#f78658" }
+  ];
+  st.goals = [
+    { id: uid(), area: "Health", title: "Run a half marathon", why: "Prove I can finish hard things.", targetDate: inYear(10, 16), progress: 35, metricCurrent: "42", metricTarget: "120", metricUnit: "training runs", catchUp: "Add one easy run a week; protect the long run.", nextActions: "Long run: 16k\nBook a physio check", status: "active", achievedOn: "", milestones: [
+      { id: uid(), text: "Buy proper shoes", date: "", done: true },
+      { id: uid(), text: "Run 10k without stopping", date: "", done: true },
+      { id: uid(), text: "Sign up for the race", date: "", done: false },
+      { id: uid(), text: "Long run: 16k", date: "", done: false } ], history: [{ date: ago(30), progress: 18 }, { date: ago(14), progress: 27 }, { date: today, progress: 35 }] },
+    { id: uid(), area: "Money", title: "Save $10,000", why: "A calm mind costs less than worry.", targetDate: inYear(12, 31), progress: 32, metricCurrent: "3200", metricTarget: "10000", metricUnit: "dollars", catchUp: "One no-spend weekend a month until back on pace.", nextActions: "Sell the spare bike\nReview subscriptions", status: "active", achievedOn: "", milestones: [
+      { id: uid(), text: "Open a separate savings account", date: "", done: true },
+      { id: uid(), text: "Automate $145 every Friday", date: "", done: true },
+      { id: uid(), text: "Sell the spare bike", date: "", done: false },
+      { id: uid(), text: "No-spend weekend, monthly", date: "", done: false } ], history: [{ date: ago(30), progress: 20 }, { date: today, progress: 32 }] },
+    { id: uid(), area: "Growth", title: "Read 24 books", why: "Two a month keeps ideas coming.", targetDate: inYear(12, 31), progress: 21, metricCurrent: "5", metricTarget: "24", metricUnit: "books", catchUp: "10 pages before bed, phone in another room.", nextActions: "Finish book 6\nJoin the library", status: "active", achievedOn: "", milestones: [
+      { id: uid(), text: "Make the list of 24", date: "", done: true },
+      { id: uid(), text: "Read 10 pages before bed", date: "", done: true },
+      { id: uid(), text: "Join the library", date: "", done: false },
+      { id: uid(), text: "Finish book 6", date: "", done: false } ], history: [{ date: ago(21), progress: 12 }, { date: today, progress: 21 }] }
+  ];
+  st.monthFocus = { 0: "Start small", 1: "Save first", 2: "Run more", 3: "Declutter", 4: "Read nightly", 5: "Travel light", 6: "Family first", 7: "Deep work", 8: "Train hard", 9: "Race month", 10: "Give back", 11: "Rest well" };
+  st.idealBalance = Object.assign({}, st.balance, { health: 9, family: 16, work: 38, fun: 9 });
+  var wkDate = parseKey(today);
+  wkDate.setDate(wkDate.getDate() - ((wkDate.getDay() + 6) % 7));
+  var wk = dateKey(wkDate);
+  st.weeklyReviews[wk] = { wins: "Kept the walk streak alive.", misses: "Two late nights.", focus: "Finish the proposal." };
+  return st;
+}
 function loadState() {
   try {
     var raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
+    if (!raw) {
+      var demo = demoState();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(demo)); } catch (e) { /* keep running */ }
+      return demo;
+    }
     return mergeState(JSON.parse(raw));
-  } catch (e) { return defaultState(); }
+  } catch (e) { return demoState(); }
 }
 
 var state = loadState();
@@ -137,6 +243,7 @@ var balanceMode = "actual";      // actual | ideal
 var journalDate = todayKey();
 
 function save() {
+  if (state.settings && state.settings.demoSeed && !state.settings.demoEdited) state.settings.demoEdited = true;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* keep running */ }
   if (typeof scheduleSync === "function") scheduleSync();
 }
@@ -449,6 +556,11 @@ function maybeNotify() {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   var now = new Date();
   if (now.getHours() >= 20 && !checkedInToday()) {
+    var stamp = "yp-notified-" + todayKey();
+    try {
+      if (localStorage.getItem(stamp)) return;
+      localStorage.setItem(stamp, "1");
+    } catch (e) { /* still notify once per tab */ }
     new Notification("Your Planner", { body: "Evening check-in: tick today's habits and write one win." });
   }
 }
@@ -530,18 +642,48 @@ function rowDelete(onDelete, label) {
 function habitStreaks(habit) {
   var log = state.habitLog;
   function ticked(key) { return !!(log[key] && log[key][habit.id]); }
-  var current = 0;
+  function expected(key) {
+    if (habit.freq === "weekdays") { var dow = parseKey(key).getDay(); return dow >= 1 && dow <= 5; }
+    return true;
+  }
+  var current = 0, best = 0;
+  if (habit.freq === "weekly") {
+    var target = habit.freqCount || 3;
+    function weekTicks(startKey) {
+      var n = 0;
+      for (var i = 0; i < 7; i++) if (ticked(addDays(startKey, i))) n++;
+      return n;
+    }
+    var wk = weekStartKey(todayKey());
+    if (weekTicks(wk) < target) wk = addDays(wk, -7);
+    while (weekTicks(wk) >= target) { current++; wk = addDays(wk, -7); }
+    var runW = 0, cursorW = weekStartKey(addDays(todayKey(), -370));
+    var thisWk = weekStartKey(todayKey());
+    while (cursorW <= thisWk) {
+      if (weekTicks(cursorW) >= target) { runW++; if (runW > best) best = runW; } else runW = 0;
+      cursorW = addDays(cursorW, 7);
+    }
+    return { current: current, best: Math.max(best, current), unit: "week" };
+  }
   var cursor = todayKey();
-  if (!ticked(cursor)) cursor = addDays(cursor, -1);
-  while (ticked(cursor)) { current++; cursor = addDays(cursor, -1); }
-  var best = 0, run = 0;
-  var d = new Date(YEAR, 0, 1);
+  if (expected(cursor) && !ticked(cursor)) cursor = addDays(cursor, -1);
+  while (true) {
+    if (!expected(cursor)) { cursor = addDays(cursor, -1); continue; }
+    if (!ticked(cursor)) break;
+    current++; cursor = addDays(cursor, -1);
+    if (current > 4000) break;
+  }
+  var run = 0;
+  var d = parseKey(addDays(todayKey(), -370));
   var end = new Date();
   while (d <= end) {
-    if (ticked(dateKey(d))) { run++; if (run > best) best = run; } else run = 0;
+    var k = dateKey(d);
+    if (expected(k)) {
+      if (ticked(k)) { run++; if (run > best) best = run; } else run = 0;
+    }
     d.setDate(d.getDate() + 1);
   }
-  return { current: current, best: Math.max(best, current) };
+  return { current: current, best: Math.max(best, current), unit: "day" };
 }
 function habitCompletion(habit, fromKey, toKey) {
   var days = 0, ticks = 0;
@@ -732,6 +874,24 @@ function renderToday() {
   headRight.appendChild(reviewBtn);
   head.appendChild(headRight);
   root.appendChild(head);
+  if (state.settings.demoSeed && !state.settings.demoEdited && isToday) {
+    var demoBar = h("div", "banner");
+    demoBar.appendChild(h("strong", "", "Demo data"));
+    demoBar.appendChild(h("span", "", "This is a live demo — everything works, no sign-up needed. Free forever, no card. Edit anything to make it yours, or start blank."));
+    demoBar.appendChild(h("span", "spacer"));
+    var blankBtn = h("button", "btn btn-small", "Start blank");
+    blankBtn.type = "button";
+    blankBtn.addEventListener("click", function () {
+      if (!window.confirm("Replace the demo with a blank planner?")) return;
+      state = defaultState(); save(); viewDate = todayKey(); renderAll();
+    });
+    var keepBtn = h("button", "btn btn-primary btn-small", "Keep exploring");
+    keepBtn.type = "button";
+    keepBtn.addEventListener("click", function () { state.settings.demoEdited = true; save(); renderToday(); });
+    demoBar.appendChild(blankBtn);
+    demoBar.appendChild(keepBtn);
+    root.appendChild(demoBar);
+  }
 
   var grid = h("div", "today-grid");
   var colLeft = h("div", "today-col");
@@ -1800,11 +1960,24 @@ function renderYear() {
   gridCard.appendChild(gridHead);
 
   var keyMap = {};
-  state.keyDates.forEach(function (k) { keyMap[k.date] = k; });
+  state.keyDates.forEach(function (k) {
+    if (!keyMap[k.date]) keyMap[k.date] = k;
+    else if (!keyMap[k.date].extra) keyMap[k.date] = Object.assign({}, keyMap[k.date], { extra: [k] });
+    else keyMap[k.date].extra.push(k);
+  });
   var wrap = h("div", "year-grid-wrap");
   var grid = h("div", "year-grid");
   for (var m = 0; m < 12; m++) {
-    grid.appendChild(h("span", "month-label", new Date(YEAR, m, 1).toLocaleDateString(undefined, { month: "short" })));
+    (function (month) {
+      var mBtn = h("button", "month-label", new Date(YEAR, month, 1).toLocaleDateString(undefined, { month: "short" }));
+      mBtn.type = "button";
+      mBtn.setAttribute("aria-label", "Jump to " + new Date(YEAR, month, 1).toLocaleDateString(undefined, { month: "long" }) + " 1");
+      mBtn.addEventListener("click", function () {
+        viewDate = YEAR + "-" + pad(month + 1) + "-01";
+        goTo("today"); window.scrollTo(0, 0);
+      });
+      grid.appendChild(mBtn);
+    })(m);
     var daysInMonth = new Date(YEAR, m + 1, 0).getDate();
     for (var day = 1; day <= 31; day++) {
       if (day > daysInMonth) {
@@ -1826,7 +1999,11 @@ function renderYear() {
           if (bigThing && keyMap[key].id === bigThing.id) cell.classList.add("big-thing");
         }
         var label = fmtDate(key);
-        if (keyMap[key]) label += " — " + keyMap[key].label;
+        if (keyMap[key]) {
+          label += " — " + keyMap[key].label;
+          (keyMap[key].extra || []).forEach(function (x) { label += "; " + x.label; });
+          if (keyMap[key].extra) cell.classList.add("multi-key");
+        }
         if (shown[key]) label += " (showed up)";
         cell.style.setProperty("--d", Math.min(620, (dateObj.getMonth() * 31 + dateObj.getDate()) * 1.7) + "ms");
         cell.title = label;
@@ -1956,6 +2133,7 @@ function goalPace(goal) {
   var target = parseKey(goal.targetDate);
   var now = new Date();
   if (now < start) return { label: "Not started yet", cls: "pace-on" };
+  if (target <= start) return { label: goal.progress >= 100 ? "Achieved" : "Past target", cls: "pace-behind" };
   var timePct = Math.min(100, Math.max(0, ((now - start) / (target - start)) * 100));
   var diff = goal.progress - timePct;
   if (diff >= 10) return { label: "Ahead of pace", cls: "pace-ahead" };
@@ -1980,6 +2158,7 @@ function renderGoals() {
   root.appendChild(head);
 
   var grid = h("div", "grid grid-goals");
+  if (!state.goals.length) grid.appendChild(h("p", "empty-note", "No goals yet. Add your first goal above — small enough to start today."));
   state.goals.forEach(function (goal, index) {
     var card = h("div", "card goal-card");
     var goalColor = categoryColor(goal.area);
@@ -2040,6 +2219,14 @@ function renderGoals() {
       foot.appendChild(h("span", "pace " + pace.cls, pace.label));
     }
     card.appendChild(foot);
+    if (goal.catchUp) card.appendChild(h("p", "goal-why-display", "Catch-up: " + goal.catchUp));
+    if (goal.nextActions) {
+      var naList = h("ul", "milestone-list");
+      goal.nextActions.split("\n").filter(function (x) { return x.trim(); }).forEach(function (line) {
+        naList.appendChild(h("li", "", "Next: " + line.trim()));
+      });
+      card.appendChild(naList);
+    }
 
     
     var msList = h("ul", "milestone-list");
@@ -2169,13 +2356,18 @@ function renderGoals() {
       goal.metricCurrent = curInput.value;
       goal.metricTarget = tgtInput.value;
       goal.metricUnit = unitInput.value;
-      var t = parseFloat(tgtInput.value), c = parseFloat(curInput.value) || 0;
+      var t = parseFloat(tgtInput.value), c = Math.max(0, parseFloat(curInput.value) || 0);
       if (!isNaN(t) && t > 0) goal.progress = Math.min(100, Math.max(0, Math.round(c / t * 100)));
       save();
     }
     [curInput, tgtInput, unitInput].forEach(function (input) {
       input.addEventListener("input", syncMetric);
-      input.addEventListener("change", renderGoals);
+      input.addEventListener("change", function () {
+        goal.history = goal.history || [];
+        var last = goal.history[goal.history.length - 1];
+        if (!last || last.progress !== goal.progress) goal.history.push({ date: todayKey(), progress: goal.progress });
+        save(); renderGoals();
+      });
     });
     metricGrid.appendChild(field("Current", curInput));
     metricGrid.appendChild(field("Target", tgtInput));
@@ -2477,6 +2669,11 @@ function renderBalance() {
     e.preventDefault();
     var labelText = areaInput.value.trim();
     if (!labelText) return;
+    if (state.areas.some(function (a) { return a.label.toLowerCase() === labelText.toLowerCase(); })) {
+      areaInput.value = "";
+      areaInput.placeholder = "That area already exists";
+      return;
+    }
     var key = "custom-" + uid();
     var palette = ["#f02d7d", "#af8cf1", "#f78658", "#7c8cf8", "#ffc24b"];
     state.areas.push({ key: key, label: labelText, color: palette[state.areas.length % palette.length], fixed: false });
@@ -3008,6 +3205,11 @@ window.addEventListener("beforeinstallprompt", function (e) {
   deferredInstallPrompt = e;
 });
 
+function exportState() {
+  var copy = JSON.parse(JSON.stringify(state));
+  if (copy.settings) { delete copy.settings.byoApiKey; }
+  return copy;
+}
 function csvEscape(v) {
   var s = String(v === undefined || v === null ? "" : v);
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -3053,7 +3255,7 @@ function exportICS() {
     lines.push("UID:" + k.id + "@your-planner");
     lines.push("DTSTAMP:" + todayKey().replace(/-/g, "") + "T000000Z");
     lines.push("DTSTART;VALUE=DATE:" + k.date.replace(/-/g, ""));
-    lines.push("SUMMARY:" + String(k.label).replace(/[,;\\]/g, " "));
+    lines.push("SUMMARY:" + String(k.label).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,"));
     if (k.category) lines.push("CATEGORIES:" + k.category);
     lines.push("END:VEVENT");
   });
@@ -3063,22 +3265,29 @@ function exportICS() {
     lines.push("UID:goal-" + g.id + "@your-planner");
     lines.push("DTSTAMP:" + todayKey().replace(/-/g, "") + "T000000Z");
     lines.push("DTSTART;VALUE=DATE:" + g.targetDate.replace(/-/g, ""));
-    lines.push("SUMMARY:Goal target: " + String(g.title || g.area).replace(/[,;\\]/g, " "));
+    lines.push("SUMMARY:Goal target: " + String(g.title || g.area).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,"));
     lines.push("END:VEVENT");
   });
   lines.push("END:VCALENDAR");
   download("your-planner-key-dates.ics", lines.join("\r\n"), "text/calendar");
 }
 function importICS(text) {
-  var events = text.split("BEGIN:VEVENT").slice(1);
+  var unfolded = text.replace(/\r?\n[ \t]/g, "");
+  var events = unfolded.split("BEGIN:VEVENT").slice(1);
   var added = 0;
   events.forEach(function (block) {
+    var uidMatch = block.match(/UID[^:\n]*:([^\r\n]+)/);
+    if (uidMatch && /^goal-/.test(uidMatch[1].trim())) return; // our own goal targets round-trip as goals, not key dates
     var dateMatch = block.match(/DTSTART[^:\n]*:(\d{4})(\d{2})(\d{2})/);
     var summaryMatch = block.match(/SUMMARY[^:\n]*:([^\r\n]+)/);
     if (!dateMatch || !summaryMatch) return;
     var date = dateMatch[1] + "-" + dateMatch[2] + "-" + dateMatch[3];
     if (date.indexOf(YEAR + "-") !== 0) return;
-    var label = summaryMatch[1].trim();
+    var probe = parseKey(date);
+    if (dateKey(probe) !== date) return; // reject 2027-02-30 and friends
+    var label = summaryMatch[1].trim()
+      .replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+    if (!label) return;
     var exists = state.keyDates.some(function (k) { return k.date === date && k.label === label; });
     if (exists) return;
     state.keyDates.push({ id: uid(), date: date, label: label, category: "Personal", color: KEY_COLORS[2] });
@@ -3086,18 +3295,36 @@ function importICS(text) {
   });
   return added;
 }
+function parseCSVRows(text) {
+  var rows = [], row = [], cell = "", inQuotes = false;
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++; }
+        else inQuotes = false;
+      } else cell += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some(function (x) { return x.trim(); })) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some(function (x) { return x.trim(); })) rows.push(row);
+  return rows;
+}
 function importFitnessCSV(text) {
-  /* Accepts CSV with a header row; recognises date + steps/minutes/distance/weight/sleep columns
-     from common fitness exports. Unknown columns are ignored, never guessed. */
-  var lines = text.split(/\r?\n/).filter(function (l) { return l.trim(); });
-  if (lines.length < 2) return 0;
-  var headers = lines[0].split(",").map(function (s) { return s.trim().toLowerCase().replace(/["']/g, ""); });
+  var rows = parseCSVRows(text);
+  if (rows.length < 2) return 0;
+  var headers = rows[0].map(function (x) { return x.trim().toLowerCase(); });
   function col(names) {
-    for (var i = 0; i < headers.length; i++) {
-      for (var j = 0; j < names.length; j++) {
+    for (var i = 0; i < headers.length; i++)
+      for (var j = 0; j < names.length; j++)
         if (headers[i].indexOf(names[j]) !== -1) return i;
-      }
-    }
     return -1;
   }
   var dateCol = col(["date", "day"]);
@@ -3107,25 +3334,23 @@ function importFitnessCSV(text) {
   var sleepCol = col(["sleep"]);
   if (dateCol === -1) return 0;
   var imported = 0;
-  lines.slice(1).forEach(function (line) {
-    var cells = line.split(",").map(function (s) { return s.trim().replace(/^"|"$/g, ""); });
-    var rawDate = cells[dateCol] || "";
-    var match = rawDate.match(/(\d{4})-(\d{2})-(\d{2})/);
+  rows.slice(1).forEach(function (cells) {
+    var rawDate = (cells[dateCol] || "").trim();
+    var match = rawDate.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
     if (!match) return;
-    var key = match[1] + "-" + match[2] + "-" + match[3];
-    var touched = false;
-    if (minutesCol !== -1 && cells[minutesCol] && !isNaN(parseFloat(cells[minutesCol]))) {
-      state.movement[key] = parseFloat(cells[minutesCol]); touched = true;
+    var key = match[1] + "-" + pad(+match[2]) + "-" + pad(+match[3]);
+    if (dateKey(parseKey(key)) !== key) return;
+    function num(colIdx) {
+      if (colIdx === -1) return null;
+      var v = parseFloat(String(cells[colIdx] || "").replace(/,/g, ""));
+      return isNaN(v) || v < 0 ? null : v;
     }
-    if (distanceCol !== -1 && cells[distanceCol] && !isNaN(parseFloat(cells[distanceCol]))) {
-      state.distance[key] = parseFloat(cells[distanceCol]); touched = true;
-    }
-    if (weightCol !== -1 && cells[weightCol] && !isNaN(parseFloat(cells[weightCol]))) {
-      state.weight[key] = parseFloat(cells[weightCol]); touched = true;
-    }
-    if (sleepCol !== -1 && cells[sleepCol] && !isNaN(parseFloat(cells[sleepCol]))) {
-      var sv = parseFloat(cells[sleepCol]);
-      state.sleep[key] = sv > 24 ? Math.round((sv / 60) * 10) / 10 : sv; // minutes -> hours
+    var touched = false, v;
+    if ((v = num(minutesCol)) !== null) { state.movement[key] = v; touched = true; }
+    if ((v = num(distanceCol)) !== null) { state.distance[key] = v; touched = true; }
+    if ((v = num(weightCol)) !== null && v > 0) { state.weight[key] = v; touched = true; }
+    if ((v = num(sleepCol)) !== null) {
+      state.sleep[key] = v > 24 ? Math.round((v / 60) * 10) / 10 : v;
       touched = true;
     }
     if (touched) imported++;
@@ -3133,10 +3358,22 @@ function importFitnessCSV(text) {
   return imported;
 }
 function validateImportedState(obj) {
-  if (!obj || typeof obj !== "object") return "File is not a planner backup object.";
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return "File is not a planner backup object.";
   var known = ["name", "plan", "habits", "habitLog", "goals", "keyDates", "balance", "settings"];
   var found = known.filter(function (k) { return obj[k] !== undefined; });
   if (found.length < 3) return "This does not look like a Your Planner backup (missing planner fields).";
+  var arrayFields = ["habits", "goals", "keyDates", "areas", "braindump"];
+  for (var i = 0; i < arrayFields.length; i++) {
+    var f = arrayFields[i];
+    if (obj[f] !== undefined && !Array.isArray(obj[f])) return "Backup field \"" + f + "\" should be a list.";
+  }
+  var mapFields = ["plan", "habitLog", "water", "movement", "sleep", "mood", "notes", "balance", "idealBalance", "settings", "focus", "top3", "monthFocus"];
+  for (var j = 0; j < mapFields.length; j++) {
+    var m = mapFields[j];
+    if (obj[m] !== undefined && (typeof obj[m] !== "object" || obj[m] === null || Array.isArray(obj[m])))
+      return "Backup field \"" + m + "\" should be an object.";
+  }
+  if (obj.name !== undefined && typeof obj.name !== "string") return "Backup name should be text.";
   return null;
 }
 
@@ -3156,13 +3393,23 @@ function renderSettings() {
   var themeSel = selectInput("set-theme", [
     { value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }
   ], state.settings.theme);
-  themeSel.addEventListener("change", function () { state.settings.theme = themeSel.value; save(); applySettings(); });
+  themeSel.addEventListener("change", function () {
+    state.settings.theme = themeSel.value;
+    state.settings.skinId = themeSel.value === "light" ? "light" : themeSel.value === "dark" ? "dark" : "plum";
+    state.settings.skinChosen = true;
+    if (state.settings.autoSkin) state.settings.autoSkin.enabled = false;
+    save(); applySettings();
+  });
   appearance.appendChild(field("Theme", themeSel));
   var accentSel = selectInput("set-accent", [
     { value: "green", label: "Green" }, { value: "blue", label: "Blue" },
     { value: "purple", label: "Purple" }, { value: "rose", label: "Rose" }
   ], state.settings.accent);
-  accentSel.addEventListener("change", function () { state.settings.accent = accentSel.value; save(); applySettings(); });
+  accentSel.addEventListener("change", function () {
+    state.settings.accent = accentSel.value;
+    state.settings.accentChosen = true;
+    save(); applySettings();
+  });
   appearance.appendChild(field("Accent color", accentSel));
   var installBtn = h("button", "btn btn-primary btn-small", "Install app (PWA)");
   installBtn.type = "button";
@@ -3286,6 +3533,11 @@ function renderSettings() {
   root.appendChild(grid);
 
   root.appendChild(renderAccountCard());
+  var pricing = h("div", "card");
+  pricing.appendChild(h("h2", "", "Pricing"));
+  pricing.appendChild(h("p", "", "Free forever. No card, no trial clock, no locked features."));
+  pricing.appendChild(h("p", "habit-meta", "Guest demo: everything works in this browser, no sign-up. Free account: sync across devices, email verification, password reset. Self-hosted: the same open-source code (GPL-3.0) on your own server. There is no paid tier."));
+  root.appendChild(pricing);
   root.appendChild(renderSkinsCard());
 
   /* Data */
@@ -3296,7 +3548,7 @@ function renderSettings() {
   var exportBtn = h("button", "btn btn-primary btn-small", "Export JSON backup");
   exportBtn.type = "button";
   exportBtn.addEventListener("click", function () {
-    download("your-planner-backup.json", JSON.stringify(state, null, 2), "application/json");
+    download("your-planner-backup.json", JSON.stringify(exportState(), null, 2), "application/json");
   });
   dataRow.appendChild(exportBtn);
   ["habits", "days", "goals"].forEach(function (kind) {
@@ -3340,8 +3592,9 @@ function renderSettings() {
       var error = validateImportedState(obj);
       if (error) { importStatus.textContent = "Import failed: " + error; return; }
       if (!window.confirm("Replace current planner data with this backup?")) return;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-      state = loadState();
+      state = mergeState(obj);
+      state.settings.demoSeed = false;
+      save();
       viewDate = todayKey();
       renderAll();
       importStatus.textContent = "Backup imported successfully.";
@@ -3366,7 +3619,7 @@ function renderSettings() {
   var sync = h("div", "card");
   sync.appendChild(h("h2", "", "Sync (bring your own endpoint)"));
   sync.appendChild(h("p", "habit-meta",
-    "There is no built-in cloud and no fake sync. Cross-device sync today = export JSON here, import it on the other device. " +
+    "Account sync above is the built-in route. This optional endpoint is for self-hosters who prefer their own storage. " +
     "If you run your own endpoint that accepts a JSON PUT/GET of the backup, paste its URL below and use Push/Pull. " +
     "Your data goes only to the URL you enter."));
   var endpoint = textInput("sync-endpoint", state.settings.syncEndpoint || "", "https://your-server.example/planner-backup.json");
@@ -3382,7 +3635,7 @@ function renderSettings() {
     var url = (state.settings.syncEndpoint || "").trim();
     if (!url) { syncStatus.textContent = "Enter your endpoint URL first."; return; }
     syncStatus.textContent = "Pushing…";
-    fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) })
+    fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(exportState()) })
       .then(function (r) { syncStatus.textContent = r.ok ? "Pushed successfully." : "Push failed: HTTP " + r.status; })
       .catch(function (e) { syncStatus.textContent = "Push failed: " + e.message; });
   });
@@ -3399,8 +3652,9 @@ function renderSettings() {
     }).then(function (obj) {
       var error = validateImportedState(obj);
       if (error) { syncStatus.textContent = "Pull failed: " + error; return; }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-      state = loadState();
+      state = mergeState(obj);
+      state.settings.demoSeed = false;
+      save();
       renderAll();
       syncStatus.textContent = "Pulled and applied successfully.";
     }).catch(function (e) { syncStatus.textContent = "Pull failed: " + e.message; });
@@ -3425,18 +3679,20 @@ function renderSettings() {
   resetToday.addEventListener("click", function () {
     if (!window.confirm("Delete today's log (plan, habits ticks, health, journal)?")) return;
     var k = todayKey();
-    [state.plan, state.habitLog, state.water, state.movement, state.sleep, state.mood,
+    [state.plan, state.top3, state.habitLog, state.water, state.movement, state.movementType, state.distance,
+     state.sleep, state.bedtime, state.wakeTime, state.sleepQuality, state.mood, state.moodNote,
      state.notes, state.gratitude, state.wins, state.lessons, state.focus, state.energy, state.weight]
-      .forEach(function (m) { delete m[k]; });
+      .forEach(function (m) { if (m) delete m[k]; });
     save(); renderAll();
   });
   var resetYear = h("button", "btn btn-small", "Reset 2027 logs");
   resetYear.type = "button";
   resetYear.addEventListener("click", function () {
     if (!window.confirm("Delete all 2027 day logs? Goals, habits, key dates and settings stay.")) return;
-    [state.plan, state.habitLog, state.water, state.movement, state.sleep, state.mood,
+    [state.plan, state.top3, state.habitLog, state.water, state.movement, state.movementType, state.distance,
+     state.sleep, state.bedtime, state.wakeTime, state.sleepQuality, state.mood, state.moodNote,
      state.notes, state.gratitude, state.wins, state.lessons, state.focus, state.energy, state.weight]
-      .forEach(function (m) {
+      .forEach(function (m) { if (!m) return;
         Object.keys(m).forEach(function (k) { if (k.indexOf(YEAR + "-") === 0) delete m[k]; });
       });
     save(); renderAll();
@@ -3450,8 +3706,22 @@ function renderSettings() {
     viewDate = todayKey();
     renderAll();
   });
+  var restoreDemo = h("button", "btn btn-small", "Restore demo data");
+  restoreDemo.type = "button";
+  restoreDemo.addEventListener("click", function () {
+    if (!window.confirm("Replace current planner data with the demo planner?")) return;
+    state = demoState(); save(); viewDate = todayKey(); renderAll();
+  });
+  var startBlank = h("button", "btn btn-small", "Start blank");
+  startBlank.type = "button";
+  startBlank.addEventListener("click", function () {
+    if (!window.confirm("Replace current planner data with a blank planner?")) return;
+    state = defaultState(); save(); viewDate = todayKey(); renderAll();
+  });
   resetRow.appendChild(resetToday);
   resetRow.appendChild(resetYear);
+  resetRow.appendChild(restoreDemo);
+  resetRow.appendChild(startBlank);
   resetRow.appendChild(factory);
   reset.appendChild(resetRow);
   root.appendChild(reset);
@@ -3459,7 +3729,7 @@ function renderSettings() {
 
 /* ---------- Footer + init ---------- */
 $("export-btn").addEventListener("click", function () {
-  download("your-planner-backup.json", JSON.stringify(state, null, 2), "application/json");
+  download("your-planner-backup.json", JSON.stringify(exportState(), null, 2), "application/json");
 });
 $("print-btn").addEventListener("click", function () { window.print(); });
 
@@ -3493,6 +3763,7 @@ function setSyncStatus(text) {
   if (el) el.textContent = text;
 }
 function hasLocalData() {
+  if (state.settings && state.settings.demoSeed && !state.settings.demoEdited) return false;
   return Object.keys(state.plan || {}).length > 0 ||
     Object.keys(state.habitLog || {}).length > 0 ||
     Object.keys(state.notes || {}).length > 0 ||
@@ -3511,7 +3782,7 @@ function applyServerState(serverState, version) {
 function pushState() {
   if (!account.user) return Promise.resolve();
   setSyncStatus("Syncing…");
-  return api("/api/state", { method: "PUT", body: JSON.stringify({ version: account.version, state: state }) })
+  return api("/api/state", { method: "PUT", body: JSON.stringify({ version: account.version, state: exportState() }) })
     .then(function (r) {
       if (r.status === 200) {
         account.version = r.body.version;
@@ -3612,6 +3883,91 @@ function renderAccountCard() {
     return card;
   }
   if (account.user) {
+    card.appendChild(h("p", "habit-meta",
+      "Signed in as " + account.user.email + " · " +
+      (account.user.email_verified ? "email verified" : "email not verified yet") +
+      (account.user.role === "admin" ? " · admin" : "") +
+      " · Free forever, no card."));
+    if (!account.user.email_verified) {
+      var verifyRow = h("div", "scale-row");
+      var codeInput = document.createElement("input");
+      codeInput.type = "text"; codeInput.inputMode = "numeric"; codeInput.autocomplete = "one-time-code";
+      codeInput.placeholder = "6-digit code"; codeInput.setAttribute("aria-label", "Email verification code");
+      var verifyBtn = h("button", "btn btn-primary btn-small", "Verify email");
+      verifyBtn.type = "button";
+      var resendBtn = h("button", "btn btn-small", "Resend code");
+      resendBtn.type = "button";
+      var verifyNote = h("p", "habit-meta", "We emailed you a 6-digit code. It expires in 10 minutes.");
+      verifyNote.setAttribute("aria-live", "polite");
+      verifyBtn.addEventListener("click", function () {
+        api("/api/auth/verify", { method: "POST", body: JSON.stringify({ code: codeInput.value.trim() }) }).then(function (r) {
+          if (r.status === 200) { account.user.email_verified = true; renderSettings(); }
+          else verifyNote.textContent = (r.body && r.body.message) || "That code did not work.";
+        });
+      });
+      resendBtn.addEventListener("click", function () {
+        api("/api/auth/resend-verification", { method: "POST", body: "{}" }).then(function (r) {
+          verifyNote.textContent = (r.body && r.body.message) || "Code sent if possible. Wait a minute before resending.";
+        });
+      });
+      verifyRow.appendChild(codeInput); verifyRow.appendChild(verifyBtn); verifyRow.appendChild(resendBtn);
+      card.appendChild(verifyRow); card.appendChild(verifyNote);
+    }
+    var profileRow = h("div", "scale-row");
+    var profileName = document.createElement("input");
+    profileName.type = "text"; profileName.value = account.user.display_name || "";
+    profileName.setAttribute("aria-label", "Display name"); profileName.placeholder = "Display name";
+    var profileBtn = h("button", "btn btn-small", "Save name");
+    profileBtn.type = "button";
+    profileBtn.addEventListener("click", function () {
+      api("/api/account/profile", { method: "PUT", body: JSON.stringify({ display_name: profileName.value }) }).then(function (r) {
+        if (r.status === 200 && r.body.user) { account.user = r.body.user; setSyncStatus("Name saved."); renderSettings(); }
+      });
+    });
+    profileRow.appendChild(profileName); profileRow.appendChild(profileBtn);
+    card.appendChild(profileRow);
+    var pwRow = h("div", "scale-row");
+    var curPw = document.createElement("input");
+    curPw.type = "password"; curPw.autocomplete = "current-password"; curPw.placeholder = "Current password";
+    curPw.setAttribute("aria-label", "Current password");
+    var newPw = document.createElement("input");
+    newPw.type = "password"; newPw.autocomplete = "new-password"; newPw.placeholder = "New password (10+)";
+    newPw.setAttribute("aria-label", "New password");
+    var pwBtn = h("button", "btn btn-small", "Change password");
+    pwBtn.type = "button";
+    var pwNote = h("p", "habit-meta", ""); pwNote.setAttribute("aria-live", "polite");
+    pwBtn.addEventListener("click", function () {
+      api("/api/account/change-password", { method: "POST", body: JSON.stringify({ current_password: curPw.value, new_password: newPw.value }) }).then(function (r) {
+        pwNote.textContent = (r.body && r.body.message) || (r.status === 200 ? "Password changed." : "Could not change password.");
+        if (r.status === 200) { curPw.value = ""; newPw.value = ""; }
+      });
+    });
+    pwRow.appendChild(curPw); pwRow.appendChild(newPw); pwRow.appendChild(pwBtn);
+    card.appendChild(pwRow); card.appendChild(pwNote);
+    var dangerRow = h("div", "scale-row");
+    var exportBtn2 = h("button", "btn btn-small", "Export my data");
+    exportBtn2.type = "button";
+    exportBtn2.addEventListener("click", function () { download("your-planner-backup.json", JSON.stringify(exportState(), null, 2), "application/json"); });
+    var deleteBtn = h("button", "btn btn-small", "Delete account");
+    deleteBtn.type = "button";
+    deleteBtn.addEventListener("click", function () {
+      var pw = window.prompt("Delete your account and synced planner permanently? Enter your password to confirm:");
+      if (!pw) return;
+      api("/api/account/delete", { method: "POST", body: JSON.stringify({ password: pw }) }).then(function (r) {
+        if (r.status === 200) {
+          account.user = null; account.version = 0;
+          setSyncStatus("Account deleted. Your planner stays on this device as guest data.");
+          renderSettings();
+        } else window.alert((r.body && r.body.message) || "Could not delete account.");
+      });
+    });
+    dangerRow.appendChild(exportBtn2); dangerRow.appendChild(deleteBtn);
+    if (account.user.role === "admin") {
+      var adminLink = h("a", "btn btn-small", "Admin dashboard");
+      adminLink.href = "/admin";
+      dangerRow.appendChild(adminLink);
+    }
+    card.appendChild(dangerRow);
     var out = h("button", "btn btn-small", "Sign out");
     out.type = "button";
     out.addEventListener("click", function () {
@@ -3650,8 +4006,33 @@ function renderAccountCard() {
   registerBtn.type = "button";
   btnRow.appendChild(loginBtn);
   btnRow.appendChild(registerBtn);
+  form.appendChild(h("p", "habit-meta", "Free forever, no card, no trial clock. Guest demo works without an account — sign up only to sync across devices."));
   form.appendChild(btnRow);
   form.appendChild(note);
+  var forgotRow = h("div", "scale-row");
+  var forgotBtn = h("button", "btn btn-small", "Forgot password?");
+  forgotBtn.type = "button";
+  var resetCode = document.createElement("input");
+  resetCode.type = "text"; resetCode.inputMode = "numeric"; resetCode.autocomplete = "one-time-code";
+  resetCode.placeholder = "Reset code"; resetCode.setAttribute("aria-label", "Password reset code"); resetCode.hidden = true;
+  var resetBtn = h("button", "btn btn-small", "Set new password");
+  resetBtn.type = "button"; resetBtn.hidden = true;
+  forgotBtn.addEventListener("click", function () {
+    if (!emailInput.value.trim()) { note.textContent = "Enter your email first, then tap Forgot password."; return; }
+    api("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email: emailInput.value }) }).then(function (r) {
+      note.textContent = (r.body && r.body.message) || "If that email has an account, a reset code is on its way.";
+      resetCode.hidden = false; resetBtn.hidden = false;
+      passwordInput.placeholder = "New password (10+)";
+    });
+  });
+  resetBtn.addEventListener("click", function () {
+    api("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ email: emailInput.value, code: resetCode.value.trim(), password: passwordInput.value }) }).then(function (r) {
+      note.textContent = (r.body && r.body.message) || "Could not reset password.";
+      if (r.status === 200) { resetCode.hidden = true; resetBtn.hidden = true; }
+    });
+  });
+  forgotRow.appendChild(forgotBtn); forgotRow.appendChild(resetCode); forgotRow.appendChild(resetBtn);
+  form.appendChild(forgotRow);
   function submit(path) {
     note.textContent = "Working…";
     api(path, { method: "POST", body: JSON.stringify({
@@ -3665,7 +4046,10 @@ function renderAccountCard() {
     }).catch(function () { note.textContent = "Network error. Try again."; });
   }
   form.addEventListener("submit", function (e) { e.preventDefault(); submit("/api/auth/login"); });
-  registerBtn.addEventListener("click", function () { submit("/api/auth/register"); });
+  registerBtn.addEventListener("click", function () {
+    passwordInput.autocomplete = "new-password";
+    submit("/api/auth/register");
+  });
   card.appendChild(form);
   return card;
 }
@@ -3768,6 +4152,11 @@ function applySkin(view) {
     var active = document.querySelector('#tabs [aria-selected="true"]');
     activeView = active ? active.getAttribute("data-view") : "today";
   }
+  var ACCENT_MAP = { green: "#16a34a", blue: "#2563eb", purple: "#7c3aed", rose: "#e11d48" };
+  if (state.settings.accentChosen && ACCENT_MAP[state.settings.accent]) {
+    vars["--accent"] = ACCENT_MAP[state.settings.accent];
+    vars["--accent-ink"] = bestInkOn(vars["--accent"]);
+  }
   var override = (state.settings.perViewAccents || {})[activeView];
   if (override) {
     vars["--accent"] = override;
@@ -3799,6 +4188,10 @@ function parseSkinCode(code) {
     var code = params.get("skin");
     if (code) {
       var skin = parseSkinCode(code);
+      var dupe = (state.settings.customSkins || []).some(function (x) {
+        return x.bg === skin.bg && x.accent === skin.accent && x.ink === skin.ink && (x.name || "") === (skin.name || "");
+      });
+      if (dupe) return;
       skin.id = "shared-" + uid();
       skin.name = skin.name || "Shared skin";
       state.settings.customSkins = state.settings.customSkins || [];
@@ -3833,6 +4226,7 @@ function renderSkinsCard() {
     btn.addEventListener("click", function () {
       state.settings.skinId = skin.id;
       state.settings.skinChosen = true;
+      state.settings.accentChosen = false;
       if (state.settings.autoSkin) state.settings.autoSkin.enabled = false;
       save(); applySkin(); renderSettings();
     });
@@ -3950,9 +4344,11 @@ function renderSkinsCard() {
   /* Custom skin builder */
   card.appendChild(h("h2", "notes-heading", "Custom skin builder"));
   var base = findSkin(currentSkinId());
+  function hexOnly(v, fallback) { return /^#[0-9a-fA-F]{6}$/.test(v || "") ? v : fallback; }
   var draft = {
-    bg: base.bg, surface: base.surface, ink: base.ink,
-    muted: base.muted, accent: base.accent, soft: base.soft, border: base.border
+    bg: hexOnly(base.bg, "#1c141d"), surface: hexOnly(base.surface, "#2a1822"), ink: hexOnly(base.ink, "#fff5f2"),
+    muted: hexOnly(base.muted, "#c9a9b8"), accent: hexOnly(base.accent, "#f43f7f"),
+    soft: hexOnly(base.soft, "#3d2432"), border: hexOnly(base.border, "#4a3040")
   };
   var builderGrid = h("div", "form-grid");
   var contrastNote = h("p", "");
@@ -3960,11 +4356,12 @@ function renderSkinsCard() {
   function checkContrast() {
     var ratio = contrastRatio(draft.ink, draft.bg);
     var surfaceRatio = contrastRatio(draft.ink, draft.surface);
-    var ok = ratio >= 4.5 && surfaceRatio >= 4.5;
+    var mutedRatio = contrastRatio(draft.muted, draft.surface);
+    var ok = ratio >= 4.5 && surfaceRatio >= 4.5 && mutedRatio >= 4.5;
     contrastNote.className = ok ? "contrast-ok" : "contrast-warn";
     contrastNote.textContent = ok
       ? "Contrast guard: text passes WCAG AA (" + ratio.toFixed(2) + ":1 on background, " + surfaceRatio.toFixed(2) + ":1 on cards)."
-      : "Contrast guard warning: text contrast is " + ratio.toFixed(2) + ":1 on background and " + surfaceRatio.toFixed(2) + ":1 on cards — WCAG AA needs 4.5:1. Use Auto-fix or pick darker/lighter text.";
+      : "Contrast guard warning: text " + ratio.toFixed(2) + ":1 on background, " + surfaceRatio.toFixed(2) + ":1 on cards, muted " + mutedRatio.toFixed(2) + ":1 — WCAG AA needs 4.5:1. Use Auto-fix or pick darker/lighter text.";
     return ok;
   }
   [["bg", "Background"], ["surface", "Card surface"], ["accent", "Accent"],
@@ -4055,7 +4452,7 @@ function renderSkinsCard() {
        ["Delete", function () {
          if (!window.confirm("Delete skin \"" + (skin.name || skin.id) + "\"?")) return;
          state.settings.customSkins = customs.filter(function (s) { return s.id !== skin.id; });
-         if (state.settings.skinId === skin.id) state.settings.skinId = "forest";
+         if (state.settings.skinId === skin.id) state.settings.skinId = "plum";
          save(); applySkin(); renderSettings();
        }]].forEach(function (spec) {
         var btn = h("button", "btn btn-small", spec[0]);
