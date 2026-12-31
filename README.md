@@ -2,13 +2,19 @@
 
 Your Planner is a 2027 planner.
 
-A free, open-source personal life planner for 2027 — **122 features**, four core
-views (Today, Year, Goals, Balance) plus Review and Settings, habits, health,
-reviews, data tools, 24 skins, and self-hosting. Guest mode is client-side:
+A free, open-source personal life planner for 2027 — **122 features**, five core
+views (Today, Week, Year, Goals, Balance) plus Review and Settings, habits, health,
+reviews, data tools, 25 skins, and self-hosting. Guest mode is client-side:
 your data lives in your browser. Optional accounts (PostgreSQL, including
 Supabase) sync your planner across devices.
 
 **Live demo:** https://planner.sohaibkhaliq.com
+
+The default design is **Plum Evening** — a dark plum gradient with hairline
+cards, condensed display type (Oswald, SIL OFL, embedded in the CSS so it
+works offline), a segmented pill nav, and pink-to-coral accents. Prefer
+something else? 24 more built-in skins plus a custom skin builder live in
+Settings; your pick is remembered and travels with your data export.
 
 ## Architecture (Blood)
 
@@ -25,8 +31,8 @@ inside. Full detail in [docs/architecture.md](docs/architecture.md).
   `state` (planner sync with optimistic concurrency), `web`/`http`
   (routing, JSON, cookies, CSRF), `static` (serves `web/`). `main.blood`
   only wires them together.
-- **Frontend (`web/`)** — the interactive planner UI (Today/Year/Goals/
-  Balance/Review/Settings, 122 features, 24 skins) is HTML/CSS/JS served by
+- **Frontend (`web/`)** — the interactive planner UI (Today/Week/Year/Goals/
+  Balance/Review/Settings, 122 features, 25 skins) is HTML/CSS/JS served by
   the Blood server.
 - **Data** — guest mode: everything stays in browser localStorage, no
   database needed. With `DATABASE_URL` set, optional accounts store one
@@ -249,7 +255,7 @@ behind them.
 106. Integrations: fitness trackers, habit APIs — **Built:** fitness CSV import (date + minutes/distance/weight/sleep columns). No live tracker API connection.
 
 ## O. Skins & customization (added on request)
-107. Skin gallery with many built-in skins (at least 20): light, dark, midnight, forest, ocean, sunset, rose, lavender, sand, mono, neon, pastel, emerald, crimson, amber, slate, mint, peach, violet, coffee, arctic, desert, royal, candy — **Built**
+107. Skin gallery with many built-in skins (at least 20): plum evening (the default), light, dark, midnight, forest, ocean, sunset, rose, lavender, sand, mono, neon, pastel, emerald, crimson, amber, slate, mint, peach, violet, coffee, arctic, desert, royal, candy — **Built**
 108. One-tap skin switching with live preview thumbnails — **Built**
 109. Each skin defines: background, surface/card, accent, text, muted, border, chart palette, heatmap colors — **Built**
 110. Custom skin builder: pick accent/background/surface/text colors with color inputs — **Built**
@@ -271,7 +277,7 @@ behind them.
 Blood 0.0.28 modular monolith (official `http` + `sql.pg` packages) +
 vanilla HTML/CSS/JS frontend, zero JS dependencies. PostgreSQL/Supabase
 for optional accounts. PWA (installable, offline after first load), keyboard
-operable, dark/light/system themes, 24 built-in skins plus a custom skin
+operable, dark/light/system themes, 25 built-in skins plus a custom skin
 builder with WCAG AA contrast guard.
 
 ## Contributing

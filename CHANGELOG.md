@@ -3,6 +3,19 @@
 All notable changes to Your Planner are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.2.0] - 2026-12-31
+
+- New default design, "Plum Evening": dark plum gradient, hairline cards,
+  condensed display type (Oswald, SIL OFL, embedded — no CDN), segmented
+  pill navigation (Today · Week · Year · Goals · Balance), gradient
+  "Play my year", iridescent orb with percent of today lived, LED
+  countdowns, category-filled year grid, solid balance pie with sliders.
+- New Week view, Top 3, One line a day, Clear your head brain dump,
+  month-by-month goal focuses, Balance check and One small shift.
+- The default skin is now Plum Evening (25 built-in skins). A skin you
+  picked yourself is kept; only the untouched old default changes.
+- All 122 features, accounts, and sync are unchanged functionally.
+
 ## [1.1.0] - 2026-12-31
 
 - Re-architected the Blood server as a modular monolith (`src/`: config,

@@ -5,21 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Your Planner — 2027 · Today, Year, Goals, Balance</title>
 <meta name="description" content="A free, open-source personal 2027 planner: daily plan, habits, health, a full-year view, goals, life balance, and reviews. Your data stays in your browser.">
-<meta name="theme-color" content="#166534">
+<meta name="theme-color" content="#1c141d">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body data-skin="plum">
 <a class="skip-link" href="#main">Skip to planner</a>
 <header class="site-header">
   <div class="wrap header-inner">
     <div class="brand">
       <label class="visually-hidden" for="planner-name">Planner title</label>
       <input id="planner-name" class="brand-input" type="text" maxlength="40" autocomplete="off" aria-describedby="brand-hint">
+      <span class="brand-pill">open source</span>
       <span id="brand-hint" class="brand-hint">Click the title to make it yours</span>
     </div>
     <nav class="tabs" role="tablist" aria-label="Planner views" id="tabs"></nav>
+    <div class="header-actions">
+      <button type="button" class="play-btn" id="play-year-btn">Play my year</button>
+      <button type="button" class="header-icon" id="header-review" aria-label="Review and coach" title="Review and coach">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>
+      </button>
+      <button type="button" class="header-icon" id="header-settings" aria-label="Skins and settings" title="Skins and settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+      </button>
+      <button type="button" class="header-icon" id="header-account" aria-label="Account and sync" title="Account and sync">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.6-3.4 4.3-5 7.5-5s5.9 1.6 7.5 5"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -27,6 +40,7 @@
   <div id="banner-area" aria-live="polite"></div>
 
   <section id="view-today" role="tabpanel" aria-labelledby="tab-today" class="view"></section>
+  <section id="view-week" role="tabpanel" aria-labelledby="tab-week" class="view" hidden></section>
   <section id="view-year" role="tabpanel" aria-labelledby="tab-year" class="view" hidden></section>
   <section id="view-goals" role="tabpanel" aria-labelledby="tab-goals" class="view" hidden></section>
   <section id="view-balance" role="tabpanel" aria-labelledby="tab-balance" class="view" hidden></section>
@@ -36,7 +50,7 @@
 
 <footer class="site-footer">
   <div class="wrap footer-inner">
-    <p>Your Planner v1.1.0 — free and open source under <a href="https://www.gnu.org/licenses/gpl-3.0.html" rel="license">GPL-3.0</a>. Guest mode keeps data in this browser; optional accounts sync across devices.</p>
+    <p>Your Planner v1.2.0 — free and open source under <a href="https://www.gnu.org/licenses/gpl-3.0.html" rel="license">GPL-3.0</a>. Guest mode keeps data in this browser; optional accounts sync across devices.</p>
     <p class="footer-actions">
       <button type="button" id="export-btn">Export JSON</button>
       <button type="button" id="print-btn">Print</button>

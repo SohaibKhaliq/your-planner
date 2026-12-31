@@ -1,6 +1,6 @@
 "use strict";
 /*
- * Your Planner v1.1.0 — free and open source under GPL-3.0.
+ * Your Planner v1.2.0 — free and open source under GPL-3.0.
  * Copyright (C) 2026 Sohaib Khaliq
  * Guest mode stores data locally in the browser (localStorage).
  * Optional accounts sync the planner document to the server (PostgreSQL).
@@ -9,8 +9,8 @@
 
 /* UI strings in one place (i18n-ready). */
 var STRINGS = {
-  views: ["today", "year", "goals", "balance", "review", "settings"],
-  viewLabels: { today: "Today", year: "Year", goals: "Goals", balance: "Balance", review: "Review", settings: "Settings" },
+  views: ["today", "week", "year", "goals", "balance", "review", "settings"],
+  viewLabels: { today: "Today", week: "Week", year: "Year", goals: "Goals", balance: "Balance", review: "Review", settings: "Settings" },
   greetings: { morning: "Good morning", afternoon: "Good afternoon", evening: "Good evening", night: "Good night" }
 };
 
@@ -19,18 +19,19 @@ var YEAR = 2027;
 var MOODS = ["Rough", "Low", "Okay", "Good", "Great"];
 var HABIT_CATEGORIES = ["Health", "Work", "Learning", "Faith", "Family", "Custom"];
 var KEY_CATEGORIES = ["Personal", "Work", "Family", "Health", "Travel", "Money", "Custom"];
-var KEY_COLORS = ["#b45309", "#166534", "#2563eb", "#db2777", "#7c3aed", "#0891b2"];
+var KEY_COLORS = ["#f02d7d", "#f78658", "#ffc24b", "#af8cf1", "#f395c5", "#7c8cf8"];
+var CATEGORY_COLORS = { Health: "#f02d7d", Family: "#f78658", Money: "#ffc24b", Travel: "#af8cf1", Growth: "#f395c5", "Calm mind": "#7c8cf8", Work: "#f78658", Personal: "#f395c5", Learning: "#af8cf1", Faith: "#ffc24b", Custom: "#b79ca9" };
 
 var DEFAULT_AREAS = [
-  { key: "sleep", label: "Sleep", color: "#334155", def: 56, fixed: true },
-  { key: "work", label: "Work", color: "#166534", def: 40, fixed: true },
-  { key: "chores", label: "Chores / commute", color: "#78716c", def: 7, fixed: true },
-  { key: "health", label: "Health", color: "#16a34a", def: 7 },
-  { key: "family", label: "Family", color: "#d97706", def: 14 },
-  { key: "growth", label: "Growth", color: "#2563eb", def: 7 },
-  { key: "fun", label: "Fun and travel", color: "#db2777", def: 7 },
-  { key: "money", label: "Money", color: "#ca8a04", def: 3 },
-  { key: "calm", label: "Calm mind", color: "#0891b2", def: 7 }
+  { key: "sleep", label: "Sleep", color: "#7c8cf8", def: 56, fixed: true },
+  { key: "work", label: "Work", color: "#f78658", def: 40, fixed: true },
+  { key: "chores", label: "Chores / commute", color: "#b79ca9", def: 7, fixed: true },
+  { key: "health", label: "Health", color: "#f02d7d", def: 7 },
+  { key: "family", label: "Family", color: "#f395c5", def: 14 },
+  { key: "growth", label: "Growth", color: "#ffc24b", def: 7 },
+  { key: "fun", label: "Fun and travel", color: "#af8cf1", def: 7 },
+  { key: "money", label: "Money", color: "#ffc24b", def: 3 },
+  { key: "calm", label: "Calm mind", color: "#a8c3e8", def: 7 }
 ];
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -58,12 +59,12 @@ function defaultState() {
       theme: "system", accent: "green", weekStart: "monday", timeFormat: "24",
       waterUnit: "glasses", weightUnit: "kg", distanceUnit: "km",
       waterTarget: 8, reviewDay: "sunday", notifications: false,
-      hidden: {}, skinId: "forest", customSkins: [], font: "system",
-      fontScale: 1, radius: 16, density: "comfortable", cardStyle: "shadow",
+      hidden: {}, skinId: "plum", skinChosen: false, uiV12: true, customSkins: [], font: "system",
+      fontScale: 1, radius: 18, density: "comfortable", cardStyle: "bordered",
       bgStyle: "solid", autoSkin: { enabled: false, daySkin: "light", nightSkin: "midnight", dayStart: "07:00", nightStart: "19:00" },
       perViewAccents: {}
     },
-    focus: {}, plan: {}, habits: [
+    focus: {}, top3: {}, braindump: [], monthFocus: {}, plan: {}, habits: [
       { id: uid(), text: "Morning stretch", category: "Health", freq: "daily", freqCount: 7 },
       { id: uid(), text: "Read 10 pages", category: "Learning", freq: "daily", freqCount: 7 },
       { id: uid(), text: "No screens after 22:30", category: "Health", freq: "weekdays", freqCount: 5 }
@@ -97,6 +98,7 @@ function defaultState() {
   };
 }
 
+var OLD_AREA_COLORS = { sleep: "#334155", work: "#166534", chores: "#78716c", health: "#16a34a", family: "#d97706", growth: "#2563eb", fun: "#db2777", money: "#ca8a04", calm: "#0891b2" };
 function mergeState(parsed) {
   var base = defaultState();
   Object.keys(base).forEach(function (k) { if (parsed[k] !== undefined) base[k] = parsed[k]; });
@@ -105,6 +107,19 @@ function mergeState(parsed) {
     Object.keys(s).forEach(function (k) { if (parsed.settings[k] !== undefined) s[k] = parsed.settings[k]; });
     base.settings = s;
   }
+  if (!base.settings.uiV12) {
+    if (base.settings.skinId === "forest" && !base.settings.skinChosen) base.settings.skinId = "plum";
+    base.settings.uiV12 = true;
+  }
+  (base.areas || []).forEach(function (a) {
+    if (OLD_AREA_COLORS[a.key] && a.color === OLD_AREA_COLORS[a.key]) {
+      var fresh = DEFAULT_AREAS.filter(function (d) { return d.key === a.key; })[0];
+      if (fresh) a.color = fresh.color;
+    }
+  });
+  if (!base.top3) base.top3 = {};
+  if (!base.braindump) base.braindump = [];
+  if (!base.monthFocus) base.monthFocus = {};
   return base;
 }
 function loadState() {
@@ -229,6 +244,7 @@ STRINGS.views.forEach(function (view) {
   tab.setAttribute("role", "tab");
   tab.setAttribute("aria-controls", "view-" + view);
   tab.setAttribute("data-view", view);
+  if (view === "review" || view === "settings") tab.className = "nav-hidden";
   tabsNav.appendChild(tab);
 });
 var tabs = Array.prototype.slice.call(tabsNav.querySelectorAll('[role="tab"]'));
@@ -258,6 +274,7 @@ function goTo(view) {
 }
 function renderView(view) {
   if (view === "today") renderToday();
+  else if (view === "week") renderWeek();
   else if (view === "year") renderYear();
   else if (view === "goals") renderGoals();
   else if (view === "balance") renderBalance();
@@ -284,6 +301,90 @@ $("planner-name").addEventListener("input", function () {
   document.title = (state.name || "My 2027") + " — Your Planner";
   save();
 });
+
+/* ---------- Header actions: Review / Settings / Account / Play my year ---------- */
+function scrollToId(id) {
+  var el = document.getElementById(id);
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("header-review").addEventListener("click", function () { goTo("review"); });
+$("header-settings").addEventListener("click", function () { goTo("settings"); });
+$("header-account").addEventListener("click", function () {
+  goTo("settings");
+  setTimeout(function () { scrollToId("account-card"); }, 60);
+});
+function playMyYear() {
+  var shown = shownUpDates();
+  var slides = [];
+  var habitTicks = 0;
+  Object.keys(state.habitLog).forEach(function (k) { habitTicks += Object.keys(state.habitLog[k]).length; });
+  slides.push({ title: "Your 2027", body: "<strong>" + Object.keys(shown).length + "</strong> days showed up so far, <strong>" + habitTicks + "</strong> habit ticks, <strong>" + state.keyDates.length + "</strong> key dates on the calendar." });
+  for (var m = 0; m < 12; m++) {
+    var prefix = YEAR + "-" + pad(m + 1) + "-";
+    var keys = state.keyDates.filter(function (k) { return k.date.indexOf(prefix) === 0; });
+    var showed = Object.keys(shown).filter(function (k) { return k.indexOf(prefix) === 0; }).length;
+    var focus = (state.monthFocus || {})[m];
+    var parts = [];
+    if (focus) parts.push("Focus: <strong>" + focus.replace(/</g, "&lt;") + "</strong>");
+    if (keys.length) parts.push(keys.map(function (k) { return "<strong>" + k.label.replace(/</g, "&lt;") + "</strong> (" + fmtDate(k.date, { day: "numeric", month: "short" }) + ")"; }).join(" · "));
+    if (showed) parts.push("Showed up <strong>" + showed + "</strong> days.");
+    if (!parts.length) parts.push("A blank page. Tap any day in the Year view and put life on it before work fills it.");
+    slides.push({ title: new Date(YEAR, m, 1).toLocaleDateString(undefined, { month: "long" }), body: parts.join("<br>") });
+  }
+  var goalLines = state.goals.filter(function (g) { return g.title; }).map(function (g) {
+    return "<strong>" + g.title.replace(/</g, "&lt;") + "</strong> — " + (g.progress || 0) + "%";
+  });
+  slides.push({ title: "Three goals. One year.", body: goalLines.length ? goalLines.join("<br>") : "Set your three goals and watch them move, month by month." });
+  var total = 0;
+  state.areas.forEach(function (a) { total += state.balance[a.key] || 0; });
+  slides.push({ title: "Where your time goes", body: "Your week plans <strong>" + total + "h</strong> of 168h" + (168 - total >= 0 ? ", with <strong>" + (168 - total) + "h</strong> to spare." : " — <strong>" + (total - 168) + "h</strong> over. Something has to give.") });
+
+  var overlay = h("div", "play-overlay");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "Play my year");
+  var panel = h("div", "play-panel");
+  var kicker = h("p", "play-kicker", "Play my year");
+  var title = h("h2", "", "");
+  var body = h("div", "play-body");
+  var progress = h("div", "play-progress");
+  var fill = h("div");
+  progress.appendChild(fill);
+  var controls = h("div", "play-controls");
+  var prev = h("button", "btn", "Back"); prev.type = "button";
+  var next = h("button", "btn btn-primary", "Next"); next.type = "button";
+  var close = h("button", "btn", "Close"); close.type = "button";
+  controls.appendChild(prev); controls.appendChild(next); controls.appendChild(close);
+  panel.appendChild(kicker); panel.appendChild(title); panel.appendChild(body);
+  panel.appendChild(progress); panel.appendChild(controls);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  var index = 0, timer = null;
+  function show() {
+    title.textContent = slides[index].title;
+    body.innerHTML = slides[index].body;
+    fill.style.width = ((index + 1) / slides.length * 100) + "%";
+    next.textContent = index === slides.length - 1 ? "Finish" : "Next";
+    prev.disabled = index === 0;
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function done() { stop(); overlay.remove(); document.removeEventListener("keydown", onKey); }
+  function advance() { if (index >= slides.length - 1) { done(); return; } index++; show(); }
+  function onKey(e) {
+    if (e.key === "Escape") done();
+    if (e.key === "ArrowRight") advance();
+    if (e.key === "ArrowLeft" && index > 0) { index--; show(); }
+  }
+  prev.addEventListener("click", function () { stop(); if (index > 0) { index--; show(); } });
+  next.addEventListener("click", function () { stop(); advance(); });
+  close.addEventListener("click", done);
+  overlay.addEventListener("click", function (e) { if (e.target === overlay) done(); });
+  document.addEventListener("keydown", onKey);
+  show();
+  next.focus();
+  timer = setInterval(advance, 4200);
+}
+$("play-year-btn").addEventListener("click", playMyYear);
 
 /* ---------- Reminder banners + notifications ---------- */
 function checkedInToday() {
@@ -423,12 +524,62 @@ function habitCompletion(habit, fromKey, toKey) {
   return days ? Math.round((ticks / days) * 100) : 0;
 }
 
+function cardHead(title, count) {
+  var head = h("div", "card-head");
+  head.appendChild(h("h2", "", title));
+  if (count !== undefined && count !== null) head.appendChild(h("span", "card-count", count));
+  return head;
+}
+function categoryColor(cat) { return CATEGORY_COLORS[cat] || "#b79ca9"; }
+function nextKeyDates() {
+  var today = todayKey();
+  return state.keyDates.filter(function (k) { return k.date >= today; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+function countdownCard(title, item, cream) {
+  var half = h("div", "split-half");
+  half.appendChild(h("h2", "", title));
+  if (!item) {
+    half.appendChild(h("p", "countdown-date", "Nothing on the calendar yet. Add a key date in the Year view and count down to it here."));
+    var go = h("button", "btn btn-small", "Add a key date");
+    go.type = "button";
+    go.addEventListener("click", function () { goTo("year"); });
+    half.appendChild(go);
+    return half;
+  }
+  var days = Math.round((parseKey(item.date) - parseKey(todayKey())) / 86400000);
+  var led = h("span", "led" + (cream ? " cream" : ""), String(days));
+  half.appendChild(led);
+  half.appendChild(h("span", "led-unit", days === 1 ? "day" : "days"));
+  half.appendChild(h("p", "countdown-title", item.label));
+  half.appendChild(h("p", "countdown-date", fmtDate(item.date, { weekday: "short", day: "numeric", month: "long", year: "numeric" })));
+  var yearStart = new Date(YEAR, 0, 1).getTime();
+  var target = parseKey(item.date).getTime();
+  var pct = target > yearStart ? Math.min(100, Math.max(0, Math.round((Date.now() - yearStart) / (target - yearStart) * 100))) : 100;
+  if (cream) {
+    var dashes = h("div", "dash-progress");
+    for (var i = 0; i < 10; i++) dashes.appendChild(h("span", i < Math.round(pct / 10) ? "on" : ""));
+    half.appendChild(dashes);
+  } else {
+    var bar = h("div", "progress");
+    var fill = h("div", "progress-fill");
+    fill.style.width = pct + "%";
+    bar.appendChild(fill);
+    half.appendChild(bar);
+  }
+  half.appendChild(h("p", "countdown-date", pct + "% of the way there"));
+  return half;
+}
+
 function renderToday() {
   var root = $("view-today");
   root.innerHTML = "";
   var key = viewDate;
   var isToday = key === todayKey();
   var now = new Date();
+  var planItems = state.plan[key] || [];
+  var doneCount = planItems.filter(function (i) { return i.done; }).length;
+  var leftCount = planItems.length - doneCount;
 
   if (!isToday) {
     var banner = h("div", "banner");
@@ -442,46 +593,11 @@ function renderToday() {
     root.appendChild(banner);
   }
 
-  /* Hero */
-  var hero = h("div", "card hero");
-  var top = h("div", "hero-top");
-  var main = h("div", "hero-main");
-  main.appendChild(h("p", "hero-date", fmtDate(key)));
-  if (isToday) {
-    var seconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    var pct = Math.round((seconds / 86400) * 100);
-    var hoursLeft = ((86400 - seconds) / 3600).toFixed(1);
-    var lived = h("p", "hero-lived");
-    var pctSpan = h("span", "", pct + "%");
-    lived.appendChild(pctSpan);
-    lived.appendChild(document.createTextNode(" of the day lived — " + hoursLeft + " hours remaining"));
-    main.appendChild(lived);
-    var progress = h("div", "progress");
-    progress.setAttribute("role", "progressbar");
-    progress.setAttribute("aria-label", "Percent of day lived");
-    progress.setAttribute("aria-valuemin", "0");
-    progress.setAttribute("aria-valuemax", "100");
-    progress.setAttribute("aria-valuenow", String(pct));
-    var fill = h("div", "progress-fill");
-    fill.style.width = pct + "%";
-    progress.appendChild(fill);
-    main.appendChild(progress);
-  }
-  var greet = h("p", "hero-year", greeting() + (state.name && state.name !== "My 2027" ? "" : "") + ".");
-  main.appendChild(greet);
-  var yearStart = new Date(YEAR, 0, 1), yearEnd = new Date(YEAR + 1, 0, 1);
-  var yearLine;
-  if (now < yearStart) {
-    var daysTo = Math.ceil((yearStart - now) / 86400000);
-    yearLine = daysTo + (daysTo === 1 ? " day" : " days") + " until 2027 begins. Plan it well.";
-  } else if (now >= yearEnd) {
-    yearLine = "2027 is complete. See the Review view for your year in review.";
-  } else {
-    var dayOfYear = Math.floor((now - yearStart) / 86400000) + 1;
-    var yearPct = Math.round(((now - yearStart) / (yearEnd - yearStart)) * 100);
-    yearLine = "Day " + dayOfYear + " of 365 in 2027 — " + yearPct + "% of the year lived.";
-  }
-  main.appendChild(h("p", "hero-year", yearLine));
+  /* Greeting header */
+  var head = h("div", "page-head");
+  var headLeft = h("div");
+  var displayName = (state.name || "").replace(/'s 2027$/, "").replace(/^My 2027$/, "");
+  headLeft.appendChild(h("h1", "", greeting() + (displayName ? ", " + displayName : "")));
   var intention = h("p", "intention");
   var intentionInput = document.createElement("input");
   intentionInput.type = "text";
@@ -490,41 +606,66 @@ function renderToday() {
   intentionInput.maxLength = 140;
   intentionInput.addEventListener("input", function () { state.intention = intentionInput.value; save(); });
   intention.appendChild(intentionInput);
-  main.appendChild(intention);
-  top.appendChild(main);
-
-  var planItems = state.plan[key] || [];
-  var doneCount = planItems.filter(function (i) { return i.done; }).length;
-  var figure = h("figure", "ring-wrap");
-  figure.appendChild(ringSVG(doneCount, planItems.length));
-  figure.appendChild(h("figcaption", "", "plan done"));
-  top.appendChild(figure);
-  hero.appendChild(top);
-  root.appendChild(hero);
-
-  /* Focus */
-  if (sectionVisible("focus")) {
-    var focusBox = h("div", "focus-box");
-    var focusLabel = h("label", "", "Top priority of the day");
-    focusLabel.htmlFor = "focus-input";
-    var focusInput = document.createElement("input");
-    focusInput.id = "focus-input";
-    focusInput.type = "text";
-    focusInput.placeholder = "The one thing that matters most today…";
-    focusInput.value = state.focus[key] || "";
-    focusInput.maxLength = 140;
-    focusInput.addEventListener("input", function () { state.focus[key] = focusInput.value; save(); });
-    focusBox.appendChild(focusLabel);
-    focusBox.appendChild(focusInput);
-    root.appendChild(focusBox);
+  headLeft.appendChild(intention);
+  head.appendChild(headLeft);
+  var headRight = h("div", "head-side");
+  var upcoming = nextKeyDates()[0];
+  var summaryText = leftCount === 0
+    ? (planItems.length ? "Everything on today's plan is done." : "Nothing on today's plan yet.")
+    : leftCount + (leftCount === 1 ? " thing" : " things") + " left on today's plan.";
+  if (upcoming) {
+    var inDays = Math.round((parseKey(upcoming.date) - parseKey(todayKey())) / 86400000);
+    summaryText += " " + upcoming.label + (inDays === 0 ? " is today." : " is in " + inDays + (inDays === 1 ? " day." : " days."));
   }
+  headRight.appendChild(h("p", "head-summary", summaryText));
+  var coachBtn = h("button", "btn", "Coach me");
+  coachBtn.type = "button";
+  coachBtn.addEventListener("click", function () { goTo("review"); setTimeout(function () { scrollToId("coach-card"); }, 60); });
+  var reviewBtn = h("button", "btn", "Weekly review");
+  reviewBtn.type = "button";
+  reviewBtn.addEventListener("click", function () { goTo("review"); });
+  headRight.appendChild(coachBtn);
+  headRight.appendChild(reviewBtn);
+  head.appendChild(headRight);
+  root.appendChild(head);
 
-  var grid = h("div", "grid");
+  var grid = h("div", "today-grid");
+  var colLeft = h("div", "today-col");
+  var colMid = h("div", "today-col");
+  var colRight = h("div", "today-col today-col-right");
 
-  /* Plan */
+  /* --- Left: date card --- */
+  var dateCard = h("div", "card date-card");
+  var d = parseKey(key);
+  dateCard.appendChild(h("p", "weekday", d.toLocaleDateString(undefined, { weekday: "long" })));
+  dateCard.appendChild(h("p", "big-date", d.toLocaleDateString(undefined, { month: "short" }) + " " + d.getDate()));
+  var yearStart = new Date(YEAR, 0, 1), yearEnd = new Date(YEAR + 1, 0, 1);
+  var dateSub;
+  if (now < yearStart) {
+    var daysTo = Math.ceil((yearStart - now) / 86400000);
+    dateSub = d.getFullYear() + " · with " + daysTo + (daysTo === 1 ? " day" : " days") + " to 2027";
+  } else if (now >= yearEnd) {
+    dateSub = "2027 is complete — see Review for your year.";
+  } else {
+    var dayOfYear = Math.floor((now - yearStart) / 86400000) + 1;
+    dateSub = "2027 · day " + dayOfYear + " of 365 · " + (365 - dayOfYear) + " to go";
+  }
+  dateCard.appendChild(h("p", "date-sub", dateSub));
+  var dateNav = h("div", "date-nav");
+  var prevDay = h("button", "", "‹"); prevDay.type = "button";
+  prevDay.setAttribute("aria-label", "Previous day");
+  prevDay.addEventListener("click", function () { viewDate = addDays(key, -1); renderToday(); });
+  var nextDay = h("button", "", "›"); nextDay.type = "button";
+  nextDay.setAttribute("aria-label", "Next day");
+  nextDay.addEventListener("click", function () { viewDate = addDays(key, 1); renderToday(); });
+  dateNav.appendChild(prevDay); dateNav.appendChild(nextDay);
+  dateCard.appendChild(dateNav);
+  colLeft.appendChild(dateCard);
+
+  /* --- Left: today's plan --- */
   if (sectionVisible("plan")) {
     var planCard = h("div", "card");
-    planCard.appendChild(h("h2", "", isToday ? "Today's plan" : "Plan"));
+    planCard.appendChild(cardHead(isToday ? "Today's plan" : "Plan", doneCount + " of " + planItems.length));
     var list = h("ul", "checklist");
     if (!planItems.length) list.appendChild(h("li", "empty-note", "Nothing planned yet. Add the first thing below."));
     planItems.slice().sort(function (a, b) {
@@ -538,10 +679,14 @@ function renderToday() {
       var label = h("label", item.done ? "done" : "");
       var box = document.createElement("input");
       box.type = "checkbox"; box.checked = !!item.done;
+      box.style.setProperty("--check-color", categoryColor(item.category || "Personal"));
       box.addEventListener("change", function () { item.done = box.checked; save(); renderToday(); });
       label.appendChild(box);
-      if (item.time) label.appendChild(h("span", "item-time", fmtTime(item.time)));
-      label.appendChild(h("span", "", item.text));
+      var main = h("span", "item-main");
+      main.appendChild(h("span", "item-text", item.text));
+      var sub = [item.category || "Personal", item.time ? fmtTime(item.time) : ""].filter(Boolean).join(" · ");
+      main.appendChild(h("span", "item-sub", sub));
+      label.appendChild(main);
       li.appendChild(label);
       li.appendChild(itemActions(
         function () { moveItem(planItems, index, -1); save(); renderToday(); },
@@ -558,22 +703,26 @@ function renderToday() {
     });
     planCard.appendChild(list);
     var form = h("form", "add-form");
+    var planInput = textInput("", "", "Add to today…");
+    planInput.maxLength = 120;
+    planInput.setAttribute("aria-label", "Add a plan item");
+    var catSelect = selectInput("", KEY_CATEGORIES.map(function (c) { return { value: c, label: c }; }), "Personal");
+    catSelect.setAttribute("aria-label", "Plan category");
+    catSelect.style.flex = "0 1 118px";
     var timeInput = document.createElement("input");
     timeInput.type = "time";
     timeInput.setAttribute("aria-label", "Optional start time");
-    timeInput.style.flex = "0 1 128px";
-    var planInput = textInput("", "", "Add something… (Enter)");
-    planInput.maxLength = 120;
-    planInput.setAttribute("aria-label", "Add a plan item");
-    var addBtn = h("button", "", "Add");
+    timeInput.style.flex = "0 1 104px";
+    var addBtn = h("button", "round-add", "+");
     addBtn.type = "submit";
-    form.appendChild(timeInput); form.appendChild(planInput); form.appendChild(addBtn);
+    addBtn.setAttribute("aria-label", "Add plan item");
+    form.appendChild(planInput); form.appendChild(catSelect); form.appendChild(timeInput); form.appendChild(addBtn);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var text = planInput.value.trim();
       if (!text) return;
       if (!state.plan[key]) state.plan[key] = [];
-      state.plan[key].push({ id: uid(), text: text, done: false, time: timeInput.value || "" });
+      state.plan[key].push({ id: uid(), text: text, done: false, time: timeInput.value || "", category: catSelect.value });
       save(); renderToday();
       var again = document.querySelector("#view-today .add-form input[type='text']");
       if (again) again.focus();
@@ -588,22 +737,252 @@ function renderToday() {
         var tomorrow = addDays(key, 1);
         if (!state.plan[tomorrow]) state.plan[tomorrow] = [];
         unfinished.forEach(function (i) {
-          state.plan[tomorrow].push({ id: uid(), text: i.text, done: false, time: i.time || "" });
+          state.plan[tomorrow].push({ id: uid(), text: i.text, done: false, time: i.time || "", category: i.category || "Personal" });
         });
         state.plan[key] = planItems.filter(function (i) { return i.done; });
         save(); renderToday();
       });
       planCard.appendChild(carry);
     }
-    grid.appendChild(planCard);
+    colLeft.appendChild(planCard);
   }
 
-  /* Habits */
+  /* --- Left: last 7 days --- */
+  var last7Card = h("div", "card");
+  var pcts = [];
+  for (var i7 = 6; i7 >= 0; i7--) {
+    var k7 = addDays(todayKey(), -i7);
+    var items7 = state.plan[k7] || [];
+    var pct7 = items7.length
+      ? Math.round(items7.filter(function (i) { return i.done; }).length / items7.length * 100)
+      : Math.round(dayIntensity(k7) / 3 * 100);
+    pcts.push({ key: k7, pct: pct7 });
+  }
+  var avg7 = Math.round(pcts.reduce(function (a, b) { return a + b.pct; }, 0) / 7);
+  last7Card.appendChild(cardHead("Last 7 days", avg7 + "% average"));
+  var bars = h("div", "last7");
+  pcts.forEach(function (entry) {
+    var col = h("div", "bar-col");
+    var bar = h("div", "bar" + (entry.key === todayKey() ? " today-bar" : ""));
+    bar.style.height = Math.max(8, entry.pct) + "%";
+    bar.title = fmtDate(entry.key, { weekday: "short", day: "numeric", month: "short" }) + ": " + entry.pct + "%";
+    col.appendChild(bar);
+    col.appendChild(h("span", "bar-label", parseKey(entry.key).toLocaleDateString(undefined, { weekday: "narrow" })));
+    bars.appendChild(col);
+  });
+  last7Card.appendChild(bars);
+  colLeft.appendChild(last7Card);
+
+  /* --- Centre: orb hero --- */
+  var orbCard = h("div", "card orb-card");
+  var seconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  var livedPct = isToday ? Math.round(seconds / 86400 * 100) : 100;
+  var orbWrap = h("div", "orb-wrap");
+  var ring = h("div", "orb-ring");
+  var arc = h("div", "lived-arc");
+  arc.style.setProperty("--lived-deg", (livedPct * 3.6) + "deg");
+  ring.appendChild(arc);
+  orbWrap.appendChild(ring);
+  orbWrap.appendChild(h("div", "orb"));
+  orbCard.appendChild(orbWrap);
+  var pctEl = h("p", "orb-pct", livedPct + "%");
+  pctEl.setAttribute("role", "progressbar");
+  pctEl.setAttribute("aria-label", "Percent of today lived");
+  pctEl.setAttribute("aria-valuemin", "0");
+  pctEl.setAttribute("aria-valuemax", "100");
+  pctEl.setAttribute("aria-valuenow", String(livedPct));
+  orbCard.appendChild(pctEl);
+  orbCard.appendChild(h("p", "orb-label", isToday ? "of today lived" : "of that day, lived"));
+  if (isToday) {
+    orbCard.appendChild(h("p", "orb-sub", ((86400 - seconds) / 3600).toFixed(1) + " hours remaining · " + doneCount + " of " + planItems.length + " plan items done"));
+  }
+  colMid.appendChild(orbCard);
+
+  /* --- Centre: Water | Move --- */
+  if (sectionVisible("health")) {
+    var wm = h("div", "card split-card");
+    var waterHalf = h("div", "split-half");
+    waterHalf.appendChild(h("h2", "", "Water"));
+    var unit = state.settings.waterUnit;
+    var waterVal = state.water[key] || 0;
+    var step = unit === "ml" ? 250 : 1;
+    var target = unit === "ml" ? state.settings.waterTarget * 250 : state.settings.waterTarget;
+    var metric = h("div", "big-metric", String(waterVal));
+    metric.appendChild(h("span", "unit", unit === "ml" ? "ml" : (waterVal === 1 ? "glass" : "glasses")));
+    waterHalf.appendChild(metric);
+    waterHalf.appendChild(h("p", "metric-sub", "Target " + target + " " + unit + " a day"));
+    var wCounter = h("div", "counter");
+    var wMinus = h("button", "", "−"); wMinus.type = "button";
+    wMinus.setAttribute("aria-label", "Less water");
+    var wPlus = h("button", "", "+"); wPlus.type = "button";
+    wPlus.setAttribute("aria-label", "More water");
+    wMinus.addEventListener("click", function () { state.water[key] = Math.max(0, waterVal - step); save(); renderToday(); });
+    wPlus.addEventListener("click", function () { state.water[key] = waterVal + step; save(); renderToday(); });
+    wCounter.appendChild(wMinus); wCounter.appendChild(wPlus);
+    waterHalf.appendChild(wCounter);
+    wm.appendChild(waterHalf);
+
+    var moveHalf = h("div", "split-half");
+    moveHalf.appendChild(h("h2", "", "Move"));
+    var moveVal = state.movement[key] || 0;
+    var moveMetric = h("div", "big-metric", String(moveVal));
+    moveMetric.appendChild(h("span", "unit", "minutes"));
+    moveHalf.appendChild(moveMetric);
+    moveHalf.appendChild(h("p", "metric-sub", (state.movementType[key] || "Movement") + " today"));
+    var movePills = h("div", "pill-row");
+    var plus10 = h("button", "btn btn-primary btn-small", "+10");
+    plus10.type = "button";
+    plus10.setAttribute("aria-label", "Add 10 movement minutes");
+    plus10.addEventListener("click", function () { state.movement[key] = moveVal + 10; save(); renderToday(); });
+    var minus5 = h("button", "btn btn-small", "−5");
+    minus5.type = "button";
+    minus5.setAttribute("aria-label", "Remove 5 movement minutes");
+    minus5.addEventListener("click", function () { state.movement[key] = Math.max(0, moveVal - 5); save(); renderToday(); });
+    movePills.appendChild(plus10); movePills.appendChild(minus5);
+    moveHalf.appendChild(movePills);
+    wm.appendChild(moveHalf);
+    colMid.appendChild(wm);
+
+    /* --- Centre: Sleep | Check in --- */
+    var sc = h("div", "card split-card");
+    var sleepHalf = h("div", "split-half");
+    sleepHalf.appendChild(h("h2", "", "Sleep"));
+    var sleepVal = state.sleep[key];
+    var sleepMetric = h("div", "big-metric", sleepVal === undefined ? "—" : String(sleepVal));
+    sleepMetric.appendChild(h("span", "unit", "hours"));
+    sleepHalf.appendChild(sleepMetric);
+    var sleepVals = [];
+    for (var si = 6; si >= 0; si--) {
+      var sk = addDays(todayKey(), -si);
+      if (state.sleep[sk] !== undefined) sleepVals.push(state.sleep[sk]);
+    }
+    var sleepAvg = sleepVals.length ? (sleepVals.reduce(function (a, b) { return a + b; }, 0) / sleepVals.length).toFixed(1) : null;
+    sleepHalf.appendChild(h("p", "metric-sub", sleepAvg ? "7-day average " + sleepAvg + "h" : "Log last night's sleep"));
+    var tiny = h("div", "tiny-bars");
+    for (var ti = 6; ti >= 0; ti--) {
+      var tk = addDays(todayKey(), -ti);
+      var tv = state.sleep[tk];
+      var tbar = h("span", tv !== undefined && tv >= 7 ? "on" : "");
+      tbar.style.height = (tv === undefined ? 12 : Math.max(12, Math.min(100, tv / 10 * 100))) + "%";
+      tbar.title = fmtDate(tk, { weekday: "short" }) + ": " + (tv === undefined ? "not logged" : tv + "h");
+      tiny.appendChild(tbar);
+    }
+    sleepHalf.appendChild(tiny);
+    var sCounter = h("div", "counter");
+    var sMinus = h("button", "", "−"); sMinus.type = "button";
+    sMinus.setAttribute("aria-label", "Half an hour less sleep");
+    var sPlus = h("button", "", "+"); sPlus.type = "button";
+    sPlus.setAttribute("aria-label", "Half an hour more sleep");
+    sMinus.addEventListener("click", function () { state.sleep[key] = Math.max(0, (sleepVal || 0) - 0.5); save(); renderToday(); });
+    sPlus.addEventListener("click", function () { state.sleep[key] = Math.min(24, (sleepVal || 0) + 0.5); save(); renderToday(); });
+    sCounter.appendChild(sMinus); sCounter.appendChild(sPlus);
+    sleepHalf.appendChild(sCounter);
+    sc.appendChild(sleepHalf);
+
+    var checkHalf = h("div", "split-half");
+    checkHalf.appendChild(h("h2", "", "Check in"));
+    function barRating(labelText, current, onPick, ariaLabel) {
+      var row = h("div", "checkin-row");
+      row.appendChild(h("span", "checkin-label", labelText));
+      var group = h("div", "bar-rating");
+      group.setAttribute("role", "radiogroup");
+      group.setAttribute("aria-label", ariaLabel);
+      for (var v = 1; v <= 5; v++) {
+        (function (value) {
+          var btn = h("button");
+          btn.type = "button";
+          btn.setAttribute("role", "radio");
+          btn.setAttribute("aria-checked", current === value ? "true" : "false");
+          btn.setAttribute("aria-label", labelText + " " + value + " of 5");
+          btn.addEventListener("click", function () { onPick(value); });
+          group.appendChild(btn);
+        })(v);
+      }
+      row.appendChild(group);
+      return row;
+    }
+    var moodVal = state.mood[key] ? MOODS.indexOf(state.mood[key]) + 1 : 0;
+    checkHalf.appendChild(barRating("Mood", moodVal, function (v) {
+      state.mood[key] = MOODS[v - 1]; save(); renderToday();
+    }, "Mood from 1 to 5"));
+    checkHalf.appendChild(barRating("Energy", parseInt(state.energy[key], 10) || 0, function (v) {
+      state.energy[key] = String(v); save(); renderToday();
+    }, "Energy from 1 to 5"));
+    checkHalf.appendChild(h("p", "metric-sub", state.mood[key] ? "Feeling " + state.mood[key].toLowerCase() + " today" : "Tap a bar to check in"));
+    sc.appendChild(checkHalf);
+    colMid.appendChild(sc);
+  }
+
+  /* --- Right: Top 3 --- */
+  if (sectionVisible("focus")) {
+    var top3Items = state.top3[key] || [];
+    var top3Done = top3Items.filter(function (i) { return i.done; }).length;
+    var topCard = h("div", "card");
+    topCard.appendChild(cardHead("Top 3", top3Done + " of " + top3Items.length));
+    var focusBox = h("div", "focus-box");
+    var focusLabel = h("label", "", "Top priority of the day");
+    focusLabel.htmlFor = "focus-input";
+    var focusInput = document.createElement("input");
+    focusInput.id = "focus-input";
+    focusInput.type = "text";
+    focusInput.placeholder = "The one thing that matters most…";
+    focusInput.value = state.focus[key] || "";
+    focusInput.maxLength = 140;
+    focusInput.addEventListener("input", function () { state.focus[key] = focusInput.value; save(); });
+    focusBox.appendChild(focusLabel);
+    focusBox.appendChild(focusInput);
+    topCard.appendChild(focusBox);
+    var tlist = h("ul", "checklist");
+    if (!top3Items.length) tlist.appendChild(h("li", "empty-note", "Pick up to three things that would make today a win."));
+    top3Items.forEach(function (item) {
+      var li = h("li");
+      var label = h("label", item.done ? "done" : "");
+      var box = document.createElement("input");
+      box.type = "checkbox"; box.checked = !!item.done;
+      box.addEventListener("change", function () { item.done = box.checked; save(); renderToday(); });
+      label.appendChild(box);
+      label.appendChild(h("span", "item-text", item.text));
+      li.appendChild(label);
+      var del = h("button", "icon-btn", "×");
+      del.type = "button";
+      del.setAttribute("aria-label", "Remove from Top 3: " + item.text);
+      del.addEventListener("click", function () {
+        state.top3[key] = top3Items.filter(function (i) { return i.id !== item.id; });
+        save(); renderToday();
+      });
+      li.appendChild(del);
+      tlist.appendChild(li);
+    });
+    topCard.appendChild(tlist);
+    if (top3Items.length < 3) {
+      var tform = h("form", "add-form");
+      var tinput = textInput("", "", "Add to Top 3…");
+      tinput.maxLength = 100;
+      tinput.setAttribute("aria-label", "Add a Top 3 item");
+      var tbtn = h("button", "round-add", "+");
+      tbtn.type = "submit";
+      tbtn.setAttribute("aria-label", "Add Top 3 item");
+      tform.appendChild(tinput); tform.appendChild(tbtn);
+      tform.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = tinput.value.trim();
+        if (!text) return;
+        if (!state.top3[key]) state.top3[key] = [];
+        state.top3[key].push({ id: uid(), text: text, done: false });
+        save(); renderToday();
+      });
+      topCard.appendChild(tform);
+    }
+    colRight.appendChild(topCard);
+  }
+
+  /* --- Right: Habits --- */
   if (sectionVisible("habits")) {
     var habitCard = h("div", "card");
-    habitCard.appendChild(h("h2", "", "Habits"));
-    var hlist = h("ul", "checklist");
     var log = state.habitLog[key] || {};
+    var habitsDone = state.habits.filter(function (hb) { return log[hb.id]; }).length;
+    habitCard.appendChild(cardHead("Habits", habitsDone + " of " + state.habits.length));
+    var hlist = h("ul", "checklist");
     if (!state.habits.length) hlist.appendChild(h("li", "empty-note", "No habits yet. Add one small thing below."));
     state.habits.forEach(function (habit, index) {
       var li = h("li");
@@ -611,6 +990,7 @@ function renderToday() {
       var label = h("label", log[habit.id] ? "done" : "");
       var box = document.createElement("input");
       box.type = "checkbox"; box.checked = !!log[habit.id];
+      box.style.setProperty("--check-color", categoryColor(habit.category));
       box.addEventListener("change", function () {
         if (!state.habitLog[key]) state.habitLog[key] = {};
         if (box.checked) state.habitLog[key][habit.id] = true;
@@ -618,9 +998,17 @@ function renderToday() {
         save(); renderToday();
       });
       label.appendChild(box);
-      label.appendChild(h("span", "", habit.text));
+      label.appendChild(h("span", "item-text", habit.text));
       li.appendChild(label);
-      li.appendChild(h("span", "tag", habit.category || "Custom"));
+      var streaks = habitStreaks(habit);
+      var dots = h("span", "streak-dots");
+      dots.setAttribute("aria-hidden", "true");
+      for (var di = 6; di >= 0; di--) {
+        var dk = addDays(todayKey(), -di);
+        dots.appendChild(h("span", state.habitLog[dk] && state.habitLog[dk][habit.id] ? "on" : ""));
+      }
+      li.appendChild(dots);
+      li.appendChild(h("span", "streak-count", streaks.current + "d"));
       li.appendChild(itemActions(
         function () { moveItem(state.habits, index, -1); save(); renderToday(); },
         function () { moveItem(state.habits, index, 1); save(); renderToday(); },
@@ -632,15 +1020,13 @@ function renderToday() {
           state.habits = state.habits.filter(function (x) { return x.id !== habit.id; });
           save(); renderToday();
         }, habit.text));
-      var streaks = habitStreaks(habit);
       var weekPct = habitCompletion(habit, weekStartKey(todayKey()), todayKey());
       var monthStart = todayKey().slice(0, 8) + "01";
       var monthPct = habitCompletion(habit, monthStart, todayKey());
       var yearPctH = habitCompletion(habit, YEAR + "-01-01", todayKey() < YEAR + "-01-01" ? YEAR + "-01-01" : todayKey());
       var details = h("details", "habit-details");
-      var summary = h("summary", "", "Streak " + streaks.current + " · best " + streaks.best +
-        " · week " + weekPct + "% · month " + monthPct + "% · year " + yearPctH + "%");
-      details.appendChild(summary);
+      details.appendChild(h("summary", "", "Streak " + streaks.current + " · best " + streaks.best +
+        " · week " + weekPct + "% · month " + monthPct + "% · year " + yearPctH + "%"));
       var heat = h("div", "heatmap");
       heat.setAttribute("aria-label", "Last 70 days for " + habit.text + ": " + streaks.current + " day current streak");
       for (var i = 69; i >= 0; i--) {
@@ -662,62 +1048,112 @@ function renderToday() {
     var habitInput = textInput("", "", "Add a habit…");
     habitInput.maxLength = 80;
     habitInput.setAttribute("aria-label", "Add a habit");
-    var catSelect = selectInput("", HABIT_CATEGORIES.map(function (c) { return { value: c, label: c }; }), "Health");
-    catSelect.setAttribute("aria-label", "Habit category");
-    catSelect.style.flex = "0 1 120px";
+    var hcat = selectInput("", HABIT_CATEGORIES.map(function (c) { return { value: c, label: c }; }), "Health");
+    hcat.setAttribute("aria-label", "Habit category");
+    hcat.style.flex = "0 1 116px";
     var freqSelect = selectInput("", [
       { value: "daily", label: "Daily" },
       { value: "weekdays", label: "Weekdays" },
       { value: "weekly", label: "X / week" }
     ], "daily");
     freqSelect.setAttribute("aria-label", "Habit frequency");
-    freqSelect.style.flex = "0 1 118px";
+    freqSelect.style.flex = "0 1 112px";
     var freqCount = document.createElement("input");
     freqCount.type = "number"; freqCount.min = "1"; freqCount.max = "7"; freqCount.value = "3";
     freqCount.setAttribute("aria-label", "Times per week");
-    freqCount.style.flex = "0 1 64px";
-    var hAdd = h("button", "", "Add");
+    freqCount.style.flex = "0 1 60px";
+    var hAdd = h("button", "round-add", "+");
     hAdd.type = "submit";
-    [habitInput, catSelect, freqSelect, freqCount, hAdd].forEach(function (n) { hform.appendChild(n); });
+    hAdd.setAttribute("aria-label", "Add habit");
+    [habitInput, hcat, freqSelect, freqCount, hAdd].forEach(function (n) { hform.appendChild(n); });
     hform.addEventListener("submit", function (e) {
       e.preventDefault();
       var text = habitInput.value.trim();
       if (!text) return;
       state.habits.push({
-        id: uid(), text: text, category: catSelect.value,
+        id: uid(), text: text, category: hcat.value,
         freq: freqSelect.value, freqCount: parseInt(freqCount.value, 10) || 3
       });
       save(); renderToday();
     });
     habitCard.appendChild(hform);
-    grid.appendChild(habitCard);
+    colRight.appendChild(habitCard);
   }
 
-  /* Health */
+  /* --- Right: countdowns --- */
+  var future = nextKeyDates();
+  var bigThing = future[0] || null;
+  var adventure = future.filter(function (k) { return k.category === "Travel" && k !== bigThing; })[0]
+    || future.filter(function (k) { return k !== bigThing; })[0] || null;
+  var countdowns = h("div", "card split-card");
+  countdowns.appendChild(countdownCard("One big thing", bigThing, false));
+  countdowns.appendChild(countdownCard("Next adventure", adventure, true));
+  colRight.appendChild(countdowns);
+
+  grid.appendChild(colLeft);
+  grid.appendChild(colMid);
+  grid.appendChild(colRight);
+  root.appendChild(grid);
+
+  /* --- Bottom: One line a day | Clear your head --- */
+  var bottom = h("div", "today-bottom");
+  var lineCard = h("div", "card");
+  lineCard.appendChild(h("h2", "", "One line a day"));
+  var lineInput = document.createElement("input");
+  lineInput.type = "text";
+  lineInput.className = "one-line-input";
+  lineInput.placeholder = "One line worth remembering about today…";
+  lineInput.value = state.gratitude[key] || "";
+  lineInput.maxLength = 180;
+  lineInput.setAttribute("aria-label", "One line a day");
+  lineInput.addEventListener("input", function () { state.gratitude[key] = lineInput.value; save(); });
+  lineCard.appendChild(lineInput);
+  lineCard.appendChild(h("p", "metric-sub", "Gratitude, a win, a small moment — one honest line."));
+  bottom.appendChild(lineCard);
+
+  var headCard = h("div", "card");
+  headCard.appendChild(h("h2", "", "Clear your head"));
+  var dumpForm = h("form", "add-form");
+  var dumpInput = textInput("", "", "Brain dump — get it out of your head…");
+  dumpInput.maxLength = 140;
+  dumpInput.setAttribute("aria-label", "Brain dump");
+  var dumpBtn = h("button", "", "Add");
+  dumpBtn.type = "submit";
+  dumpForm.appendChild(dumpInput); dumpForm.appendChild(dumpBtn);
+  dumpForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var text = dumpInput.value.trim();
+    if (!text) return;
+    state.braindump.push({ id: uid(), text: text, date: key });
+    save(); renderToday();
+  });
+  headCard.appendChild(dumpForm);
+  if (state.braindump.length) {
+    var chips = h("div", "chips");
+    state.braindump.slice().reverse().forEach(function (entry) {
+      var chip = h("span", "chip");
+      chip.appendChild(h("span", "", entry.text));
+      var del = h("button", "", "×");
+      del.type = "button";
+      del.setAttribute("aria-label", "Clear: " + entry.text);
+      del.addEventListener("click", function () {
+        state.braindump = state.braindump.filter(function (x) { return x.id !== entry.id; });
+        save(); renderToday();
+      });
+      chip.appendChild(del);
+      chips.appendChild(chip);
+    });
+    headCard.appendChild(chips);
+  }
+  bottom.appendChild(headCard);
+  root.appendChild(bottom);
+
+  /* --- Below: health details, journal, routines (same design system) --- */
+  var below = h("div", "grid");
   if (sectionVisible("health")) {
     var health = h("div", "card");
-    health.appendChild(h("h2", "", "Health & body"));
-    var unit = state.settings.waterUnit;
-    var waterVal = state.water[key] || 0;
-    var step = unit === "ml" ? 250 : 1;
-    var target = unit === "ml" ? state.settings.waterTarget * 250 : state.settings.waterTarget;
-    var waterRow = h("div", "counter-row");
-    waterRow.appendChild(h("span", "", "Water (" + unit + ") — target " + target));
-    var counter = h("div", "counter");
-    var minus = h("button", "", "−"); minus.type = "button";
-    minus.setAttribute("aria-label", "Less water");
-    var output = h("output", "", String(waterVal));
-    output.setAttribute("aria-live", "polite");
-    var plus = h("button", "", "+"); plus.type = "button";
-    plus.setAttribute("aria-label", "More water");
-    minus.addEventListener("click", function () { state.water[key] = Math.max(0, waterVal - step); save(); renderToday(); });
-    plus.addEventListener("click", function () { state.water[key] = waterVal + step; save(); renderToday(); });
-    counter.appendChild(minus); counter.appendChild(output); counter.appendChild(plus);
-    waterRow.appendChild(counter);
-    health.appendChild(waterRow);
-
+    health.appendChild(h("h2", "", "Health details"));
     var moveGrid = h("div", "form-grid");
-    moveGrid.style.marginTop = "12px";
     var moveMin = document.createElement("input");
     moveMin.type = "number"; moveMin.min = "0"; moveMin.id = "movement-min";
     moveMin.value = state.movement[key] === undefined ? "" : state.movement[key];
@@ -787,10 +1223,9 @@ function renderToday() {
     var trend = weightTrendSVG();
     if (trend) health.appendChild(trend);
     health.appendChild(weeklyHealthSummary());
-    grid.appendChild(health);
+    below.appendChild(health);
   }
 
-  /* Mood + journal */
   if (sectionVisible("journal")) {
     var journal = h("div", "card");
     journal.appendChild(h("h2", "", "Mood & journal"));
@@ -808,10 +1243,6 @@ function renderToday() {
     notes.value = state.notes[key] || "";
     notes.addEventListener("input", function () { state.notes[key] = notes.value; save(); });
     journal.appendChild(field("Daily notes", notes));
-
-    var gratitude = textInput("gratitude-input", state.gratitude[key] || "", "One thing you are grateful for today");
-    gratitude.addEventListener("input", function () { state.gratitude[key] = gratitude.value; save(); });
-    journal.appendChild(field("Gratitude line", gratitude));
 
     journal.appendChild(h("h2", "notes-heading", "Wins of the day"));
     var wins = state.wins[key] || [];
@@ -853,16 +1284,14 @@ function renderToday() {
     lessons.value = state.lessons[key] || "";
     lessons.addEventListener("input", function () { state.lessons[key] = lessons.value; save(); });
     journal.appendChild(field("Lessons / reflection", lessons));
-    grid.appendChild(journal);
+    below.appendChild(journal);
   }
 
-  /* Routines */
   if (sectionVisible("routines")) {
-    grid.appendChild(routineCard("morning", "Morning routine"));
-    grid.appendChild(routineCard("evening", "Evening shutdown"));
+    below.appendChild(routineCard("morning", "Morning routine"));
+    below.appendChild(routineCard("evening", "Evening shutdown"));
   }
-
-  root.appendChild(grid);
+  root.appendChild(below);
 
   /* Journal search + history */
   if (sectionVisible("journal")) {
@@ -920,6 +1349,105 @@ function renderToday() {
     searchCard.appendChild(browseRow);
     root.appendChild(searchCard);
   }
+}
+
+/* ---------- WEEK ---------- */
+var weekOffset = 0;
+function renderWeek() {
+  var root = $("view-week");
+  root.innerHTML = "";
+  var start = addDays(weekStartKey(todayKey()), weekOffset * 7);
+  var end = addDays(start, 6);
+  var head = h("div", "page-head");
+  var headLeft = h("div");
+  headLeft.appendChild(h("h1", "", weekOffset === 0 ? "This week" : "Week of " + fmtDate(start, { day: "numeric", month: "short" })));
+  headLeft.appendChild(h("p", "head-sub", fmtDate(start, { day: "numeric", month: "long" }) + " — " + fmtDate(end, { day: "numeric", month: "long", year: "numeric" }) + ". Seven days, one page."));
+  head.appendChild(headLeft);
+  var nav = h("div", "head-side");
+  var prevW = h("button", "btn", "‹ Prev"); prevW.type = "button";
+  prevW.addEventListener("click", function () { weekOffset--; renderWeek(); });
+  var thisW = h("button", "btn", "This week"); thisW.type = "button";
+  thisW.addEventListener("click", function () { weekOffset = 0; renderWeek(); });
+  var nextW = h("button", "btn", "Next ›"); nextW.type = "button";
+  nextW.addEventListener("click", function () { weekOffset++; renderWeek(); });
+  var reviewBtn = h("button", "btn btn-primary", "Weekly review");
+  reviewBtn.type = "button";
+  reviewBtn.addEventListener("click", function () { goTo("review"); });
+  nav.appendChild(prevW); nav.appendChild(thisW); nav.appendChild(nextW); nav.appendChild(reviewBtn);
+  head.appendChild(nav);
+  root.appendChild(head);
+
+  var planTotal = 0, planDone = 0, habitTicks = 0, showed = 0;
+  var shown = shownUpDates();
+  for (var i = 0; i < 7; i++) {
+    var k = addDays(start, i);
+    var items = state.plan[k] || [];
+    planTotal += items.length;
+    planDone += items.filter(function (x) { return x.done; }).length;
+    habitTicks += Object.keys(state.habitLog[k] || {}).length;
+    if (shown[k] || items.length || Object.keys(state.habitLog[k] || {}).length) showed++;
+  }
+  var stats = h("div", "stat-cards");
+  [
+    ["Plan done", planDone + " of " + planTotal, planTotal ? Math.round(planDone / planTotal * 100) + "% of the week's plan" : "Add plan items to any day"],
+    ["Habit ticks", String(habitTicks), "across " + state.habits.length + (state.habits.length === 1 ? " habit" : " habits")],
+    ["Days showed up", showed + " of 7", "any log counts"],
+    ["Week progress", Math.round(Math.min(7, Math.max(0, (parseKey(todayKey()) - parseKey(start)) / 86400000 + 1)) / 7 * 100) + "%", "of this week lived"]
+  ].forEach(function (pair) {
+    var card = h("div", "card stat-card");
+    card.appendChild(h("span", "stat-label", pair[0]));
+    card.appendChild(h("span", "stat-value", pair[1]));
+    card.appendChild(h("span", "stat-sub", pair[2]));
+    stats.appendChild(card);
+  });
+  root.appendChild(stats);
+
+  var grid = h("div", "week-grid");
+  for (var d = 0; d < 7; d++) {
+    (function (dayKey) {
+      var isToday = dayKey === todayKey();
+      var card = h("div", "card week-day" + (isToday ? " is-today" : ""));
+      card.appendChild(h("p", "wd-name", parseKey(dayKey).toLocaleDateString(undefined, { weekday: "long" }) + (isToday ? " · today" : "")));
+      card.appendChild(h("p", "wd-num", String(parseKey(dayKey).getDate())));
+      var items = state.plan[dayKey] || [];
+      var list = h("ul", "checklist");
+      if (!items.length) list.appendChild(h("li", "empty-note", "Nothing planned."));
+      items.forEach(function (item) {
+        var li = h("li");
+        var label = h("label", item.done ? "done" : "");
+        var box = document.createElement("input");
+        box.type = "checkbox"; box.checked = !!item.done;
+        box.style.setProperty("--check-color", categoryColor(item.category || "Personal"));
+        box.addEventListener("change", function () { item.done = box.checked; save(); renderWeek(); });
+        label.appendChild(box);
+        label.appendChild(h("span", "item-text", item.text));
+        li.appendChild(label);
+        list.appendChild(li);
+      });
+      card.appendChild(list);
+      var meta = [];
+      var ticks = Object.keys(state.habitLog[dayKey] || {}).length;
+      if (state.habits.length) meta.push("Habits " + ticks + "/" + state.habits.length);
+      if (state.water[dayKey]) meta.push("Water " + state.water[dayKey]);
+      if (state.mood[dayKey]) meta.push(state.mood[dayKey]);
+      if (state.sleep[dayKey] !== undefined) meta.push("Sleep " + state.sleep[dayKey] + "h");
+      var keyDate = state.keyDates.filter(function (k) { return k.date === dayKey; })[0];
+      if (keyDate) meta.push(keyDate.label);
+      if (meta.length) card.appendChild(h("p", "wd-meta", meta.join(" · ")));
+      var open = h("button", "btn btn-small wd-open", "Open day");
+      open.type = "button";
+      open.addEventListener("click", function () { viewDate = dayKey; goTo("today"); window.scrollTo(0, 0); });
+      card.appendChild(open);
+      grid.appendChild(card);
+    })(addDays(start, d));
+  }
+  root.appendChild(grid);
+  root.appendChild(weeklyHealthSummaryCard());
+}
+function weeklyHealthSummaryCard() {
+  var card = h("div", "card");
+  card.appendChild(weeklyHealthSummary());
+  return card;
 }
 
 function scaleRow(values, current, onPick, label) {
@@ -1048,46 +1576,123 @@ function renderYear() {
   var yearStart = new Date(YEAR, 0, 1), yearEnd = new Date(YEAR + 1, 0, 1);
   var elapsedPct = now < yearStart ? 0 : now >= yearEnd ? 100
     : Math.round(((now - yearStart) / (yearEnd - yearStart)) * 100);
-  var daysPassed = now < yearStart ? 0 : Math.min(365, Math.floor((now - yearStart) / 86400000) + 1);
-  var daysLeft = Math.max(0, 365 - daysPassed);
-
-  var hero = h("div", "card hero");
-  hero.appendChild(h("p", "hero-date", "All of 2027, at once"));
-  var stats = h("div", "stats");
-  var habitTicks = 0;
-  Object.keys(state.habitLog).forEach(function (k) { habitTicks += Object.keys(state.habitLog[k]).length; });
-  var planDone = 0;
-  Object.keys(state.plan).forEach(function (k) {
-    planDone += (state.plan[k] || []).filter(function (i) { return i.done; }).length;
+  var future = nextKeyDates();
+  var bigThing = future[0] || null;
+  var adventures = state.keyDates.filter(function (k) { return k.category === "Travel"; });
+  var adventuresDone = adventures.filter(function (k) { return k.date < today; }).length;
+  var bestHabit = null, bestStreak = -1;
+  state.habits.forEach(function (habit) {
+    var st = habitStreaks(habit).current;
+    if (st > bestStreak) { bestStreak = st; bestHabit = habit; }
   });
-  [
-    [String(Object.keys(shown).length), "days shown up"],
-    [String(habitTicks), "habit ticks"],
-    [String(planDone), "plan items completed"],
-    [String(state.keyDates.length), "key dates"],
-    [elapsedPct + "%", "of 2027 elapsed"],
-    [String(daysPassed), "days passed"],
-    [String(daysLeft), "days remaining"]
-  ].forEach(function (pair) {
-    var stat = h("div", "stat");
-    stat.appendChild(h("span", "stat-value", pair[0]));
-    stat.appendChild(h("span", "stat-label", pair[1]));
-    stats.appendChild(stat);
-  });
-  hero.appendChild(stats);
 
-  var upcoming = state.keyDates.filter(function (k) { return k.date >= today; })
-    .sort(function (a, b) { return a.date < b.date ? -1 : 1; })[0];
-  if (upcoming) {
-    var inDays = Math.round((parseKey(upcoming.date) - parseKey(today)) / 86400000);
-    hero.appendChild(h("p", "hero-year",
-      "Next key date: " + upcoming.label + " — " +
-      (inDays === 0 ? "today" : "in " + inDays + (inDays === 1 ? " day" : " days")) +
-      " (" + fmtDate(upcoming.date, { day: "numeric", month: "long" }) + ")"));
+  var stats = h("div", "stat-cards");
+  var bigCard = h("div", "card stat-card");
+  bigCard.appendChild(h("span", "stat-label", "One big thing"));
+  if (bigThing) {
+    bigCard.appendChild(h("span", "stat-value", bigThing.label));
+    var inDays = Math.round((parseKey(bigThing.date) - parseKey(today)) / 86400000);
+    bigCard.appendChild(h("span", "stat-sub", fmtDate(bigThing.date, { weekday: "short", day: "numeric", month: "long" }) +
+      (inDays === 0 ? " · today" : " · in " + inDays + (inDays === 1 ? " day" : " days"))));
+  } else {
+    bigCard.appendChild(h("span", "stat-value", "Not set yet"));
+    bigCard.appendChild(h("span", "stat-sub", "Add a key date below — the one that scares you a little."));
   }
-  root.appendChild(hero);
+  stats.appendChild(bigCard);
+  [
+    ["Adventures lived", adventuresDone + " of " + adventures.length, adventures.length ? "travel key dates" : "add a Travel key date"],
+    ["This season's habit", bestHabit ? bestHabit.text : "—", bestHabit ? bestStreak + " day streak" : "add a habit in Today"],
+    ["Days you showed up", String(Object.keys(shown).length), elapsedPct + "% of 2027 elapsed"]
+  ].forEach(function (pair) {
+    var card = h("div", "card stat-card");
+    card.appendChild(h("span", "stat-label", pair[0]));
+    card.appendChild(h("span", "stat-value", pair[1]));
+    card.appendChild(h("span", "stat-sub", pair[2]));
+    stats.appendChild(card);
+  });
+  root.appendChild(stats);
 
-  /* Quarters */
+  /* Full-year grid */
+  var gridCard = h("div", "card");
+  var gridHead = h("div", "page-head");
+  gridHead.style.margin = "0 0 14px";
+  var ghLeft = h("div");
+  ghLeft.appendChild(h("h1", "", "All of 2027, at once"));
+  ghLeft.appendChild(h("p", "head-sub", "Tap any day. Put life on it before work fills it."));
+  gridHead.appendChild(ghLeft);
+  var ghRight = h("div", "head-side");
+  var legend = h("div", "year-legend");
+  [["Health", "#f02d7d"], ["Family", "#f78658"], ["Money", "#ffc24b"], ["Fun and travel", "#af8cf1"], ["Growth", "#f395c5"], ["Calm mind", "#7c8cf8"]]
+    .forEach(function (pair) {
+      var item = h("span", "legend-item");
+      var dot = h("span", "dot");
+      dot.style.background = pair[1];
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(pair[0]));
+      legend.appendChild(item);
+    });
+  ghRight.appendChild(legend);
+  var editPlans = h("button", "btn", "Edit big plans");
+  editPlans.type = "button";
+  editPlans.addEventListener("click", function () { scrollToId("key-dates-card"); });
+  ghRight.appendChild(editPlans);
+  gridHead.appendChild(ghRight);
+  gridCard.appendChild(gridHead);
+
+  var keyMap = {};
+  state.keyDates.forEach(function (k) { keyMap[k.date] = k; });
+  var wrap = h("div", "year-grid-wrap");
+  var grid = h("div", "year-grid");
+  for (var m = 0; m < 12; m++) {
+    grid.appendChild(h("span", "month-label", new Date(YEAR, m, 1).toLocaleDateString(undefined, { month: "short" })));
+    var daysInMonth = new Date(YEAR, m + 1, 0).getDate();
+    for (var day = 1; day <= 31; day++) {
+      if (day > daysInMonth) {
+        grid.appendChild(h("span", "day-cell blank"));
+        continue;
+      }
+      (function (dateObj) {
+        var key = dateKey(dateObj);
+        var level = dayIntensity(key);
+        var cell = h("button", "day-cell" + (level ? " level-" + level : ""), String(dateObj.getDate()));
+        cell.type = "button";
+        if (key < today) cell.classList.add("past");
+        if (key === today) cell.classList.add("today");
+        if (keyMap[key]) {
+          var color = keyMap[key].color || categoryColor(keyMap[key].category);
+          cell.classList.add("key-filled");
+          cell.style.background = color;
+          cell.style.setProperty("--cell-color", color);
+          if (bigThing && keyMap[key].id === bigThing.id) cell.classList.add("big-thing");
+        }
+        var label = fmtDate(key);
+        if (keyMap[key]) label += " — " + keyMap[key].label;
+        if (shown[key]) label += " (showed up)";
+        cell.title = label;
+        cell.setAttribute("aria-label", label + ". Open this day.");
+        cell.addEventListener("click", function () {
+          viewDate = key;
+          goTo("today");
+          window.scrollTo(0, 0);
+        });
+        grid.appendChild(cell);
+      })(new Date(YEAR, m, day));
+    }
+  }
+  wrap.appendChild(grid);
+  gridCard.appendChild(wrap);
+  var legend2 = h("ul", "legend");
+  [["swatch-today", "Today"], ["swatch-shown", "Showed up (deeper = more done)"], ["swatch-key", "Key date — filled with its category colour"]]
+    .forEach(function (pair) {
+      var li = h("li");
+      li.appendChild(h("span", "swatch " + pair[0]));
+      li.appendChild(document.createTextNode(pair[1]));
+      legend2.appendChild(li);
+    });
+  gridCard.appendChild(legend2);
+  root.appendChild(gridCard);
+
+  /* Quarters + totals */
   var quarters = h("div", "card");
   quarters.appendChild(h("h2", "", "Quarters"));
   [["Q1", 0, 2], ["Q2", 3, 5], ["Q3", 6, 8], ["Q4", 9, 11]].forEach(function (q) {
@@ -1111,72 +1716,32 @@ function renderYear() {
     row.appendChild(h("span", "", pct + "% · " + shownInQ + "d"));
     quarters.appendChild(row);
   });
-  root.appendChild(quarters);
-
-  /* Month jump + grid */
-  var gridCard = h("div", "card");
-  gridCard.appendChild(h("h2", "", "2027 — click any day to view or edit its log"));
-  var jumpRow = h("div", "add-form");
-  jumpRow.style.marginBottom = "16px";
-  var monthSelect = selectInput("month-jump",
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-      .map(function (m, i) { return { value: String(i), label: m }; }), String(Math.min(11, Math.max(0, now.getMonth()))));
-  monthSelect.setAttribute("aria-label", "Jump to month");
-  var jumpBtn = h("button", "", "Jump"); jumpBtn.type = "button";
-  jumpBtn.addEventListener("click", function () {
-    var target = $("month-" + monthSelect.value);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  var habitTicks = 0;
+  Object.keys(state.habitLog).forEach(function (k) { habitTicks += Object.keys(state.habitLog[k]).length; });
+  var planDone = 0;
+  Object.keys(state.plan).forEach(function (k) {
+    planDone += (state.plan[k] || []).filter(function (i) { return i.done; }).length;
   });
-  jumpRow.appendChild(monthSelect); jumpRow.appendChild(jumpBtn);
-  gridCard.appendChild(jumpRow);
-
-  var keyMap = {};
-  state.keyDates.forEach(function (k) { keyMap[k.date] = k; });
-  for (var m = 0; m < 12; m++) {
-    var block = h("div", "month-block");
-    block.id = "month-" + m;
-    block.appendChild(h("h3", "", new Date(YEAR, m, 1).toLocaleDateString(undefined, { month: "long" })));
-    var grid = h("div", "month-grid");
-    var d = new Date(YEAR, m, 1);
-    while (d.getMonth() === m) {
-      (function (day) {
-        var key = dateKey(day);
-        var level = dayIntensity(key);
-        var cell = h("button", "day-cell" + (level ? " level-" + level : ""));
-        cell.type = "button";
-        if (key < today) cell.classList.add("past");
-        if (key === today) cell.classList.add("today");
-        if (keyMap[key]) cell.style.boxShadow = "inset 0 0 0 2px " + (keyMap[key].color || "#b45309");
-        var label = fmtDate(key);
-        if (keyMap[key]) label += " — " + keyMap[key].label;
-        if (shown[key]) label += " (showed up)";
-        cell.title = label;
-        cell.setAttribute("aria-label", label + ". Open this day.");
-        cell.addEventListener("click", function () {
-          viewDate = key;
-          goTo("today");
-          window.scrollTo(0, 0);
-        });
-        grid.appendChild(cell);
-      })(new Date(d));
-      d.setDate(d.getDate() + 1);
-    }
-    block.appendChild(grid);
-    gridCard.appendChild(block);
-  }
-  var legend = h("ul", "legend");
-  [["swatch-today", "Today"], ["swatch-shown", "Showed up (deeper = more done)"], ["swatch-key", "Key date"]]
-    .forEach(function (pair) {
-      var li = h("li");
-      li.appendChild(h("span", "swatch " + pair[0]));
-      li.appendChild(document.createTextNode(pair[1]));
-      legend.appendChild(li);
-    });
-  gridCard.appendChild(legend);
-  root.appendChild(gridCard);
+  var daysPassed = now < yearStart ? 0 : Math.min(365, Math.floor((now - yearStart) / 86400000) + 1);
+  var totals = h("div", "stats");
+  [
+    [String(habitTicks), "habit ticks"],
+    [String(planDone), "plan items completed"],
+    [String(state.keyDates.length), "key dates"],
+    [String(daysPassed), "days passed"],
+    [String(Math.max(0, 365 - daysPassed)), "days remaining"]
+  ].forEach(function (pair) {
+    var stat = h("div", "stat");
+    stat.appendChild(h("span", "stat-value", pair[0]));
+    stat.appendChild(h("span", "stat-label", pair[1]));
+    totals.appendChild(stat);
+  });
+  quarters.appendChild(totals);
+  root.appendChild(quarters);
 
   /* Key dates CRUD */
   var keyCard = h("div", "card");
+  keyCard.id = "key-dates-card";
   keyCard.appendChild(h("h2", "", "Key dates"));
   var list = h("ul", "key-dates");
   if (!state.keyDates.length) list.appendChild(h("li", "empty-note", "No key dates yet. Add the days that matter below."));
@@ -1184,7 +1749,7 @@ function renderYear() {
     var li = h("li");
     var time = h("time", "", fmtDate(item.date, { day: "numeric", month: "short" }));
     time.dateTime = item.date;
-    time.style.color = item.color || "";
+    time.style.color = item.color || categoryColor(item.category);
     li.appendChild(time);
     li.appendChild(h("span", "", item.label));
     li.appendChild(h("span", "tag", item.category || "Personal"));
@@ -1211,10 +1776,10 @@ function renderYear() {
   catSelect.setAttribute("aria-label", "Key date category");
   catSelect.style.flex = "0 1 130px";
   var colorSelect = selectInput("", KEY_COLORS.map(function (c, i) {
-    return { value: c, label: ["Amber", "Green", "Blue", "Pink", "Purple", "Teal"][i] };
+    return { value: c, label: ["Pink", "Coral", "Amber", "Violet", "Soft pink", "Periwinkle"][i] };
   }), KEY_COLORS[0]);
   colorSelect.setAttribute("aria-label", "Key date color");
-  colorSelect.style.flex = "0 1 110px";
+  colorSelect.style.flex = "0 1 130px";
   var addBtn = h("button", "", "Add"); addBtn.type = "submit";
   [dateInput, labelInput, catSelect, colorSelect, addBtn].forEach(function (n) { form.appendChild(n); });
   form.addEventListener("submit", function (e) {
@@ -1246,131 +1811,69 @@ function goalPace(goal) {
 function renderGoals() {
   var root = $("view-goals");
   root.innerHTML = "";
-  var hero = h("div", "card hero");
-  hero.appendChild(h("p", "hero-date", "Three goals. That's enough."));
-  hero.appendChild(h("p", "hero-sub", "One for health, one for money, one for growth — or your own. Add or remove goals freely; everything saves as you type."));
-  var addGoal = h("button", "btn btn-primary btn-small", "Add a goal");
+  var head = h("div", "page-head");
+  var headLeft = h("div");
+  headLeft.appendChild(h("h1", "", "Three goals. One year."));
+  headLeft.appendChild(h("p", "head-sub", "Small enough to start today. Big enough to matter."));
+  head.appendChild(headLeft);
+  var addGoal = h("button", "btn", "+ New goal");
   addGoal.type = "button";
-  addGoal.style.marginTop = "12px";
   addGoal.addEventListener("click", function () {
     state.goals.push({ id: uid(), area: "Custom", title: "", why: "", targetDate: "", progress: 0, catchUp: "", nextActions: "", status: "active", achievedOn: "", milestones: [], history: [] });
     save(); renderGoals();
   });
-  hero.appendChild(addGoal);
-  root.appendChild(hero);
+  head.appendChild(addGoal);
+  root.appendChild(head);
 
   var grid = h("div", "grid grid-goals");
   state.goals.forEach(function (goal, index) {
     var card = h("div", "card goal-card");
-    var head = h("div");
-    head.style.display = "flex";
-    head.style.justifyContent = "space-between";
-    head.style.alignItems = "center";
-    head.appendChild(h("span", "goal-area", goal.area));
-    var remove = h("button", "icon-btn", "Remove goal");
-    remove.type = "button";
-    remove.addEventListener("click", function () {
-      if (!window.confirm("Remove this goal?")) return;
-      state.goals = state.goals.filter(function (g) { return g.id !== goal.id; });
-      save(); renderGoals();
-    });
-    head.appendChild(remove);
-    card.appendChild(head);
+    var goalColor = categoryColor(goal.area);
+    var ghead = h("div", "goal-head");
+    var icon = h("span", "goal-icon", (goal.area || "G").charAt(0).toUpperCase());
+    icon.style.setProperty("--goal-color", goalColor);
+    icon.setAttribute("aria-hidden", "true");
+    ghead.appendChild(icon);
+    ghead.appendChild(h("span", "goal-area", goal.area || "Goal"));
+    ghead.appendChild(h("span", "goal-months", "12 months"));
+    card.appendChild(ghead);
 
     if (goal.status === "achieved") {
       card.appendChild(h("div", "celebrate",
         "Achieved" + (goal.achievedOn ? " on " + fmtDate(goal.achievedOn, { day: "numeric", month: "long", year: "numeric" }) : "") + ". Well done — this one is in the books."));
     }
-
-    var areaInput = textInput("goal-area-" + index, goal.area, "Category");
-    areaInput.addEventListener("input", function () { goal.area = areaInput.value; save(); });
-    card.appendChild(field("Category", areaInput));
-
-    var title = textInput("goal-title-" + index, goal.title,
-      index === 0 ? "e.g. Run a half marathon" : index === 1 ? "e.g. Save for an emergency fund" : "e.g. Read 24 books");
-    title.className = "goal-title";
-    title.addEventListener("input", function () { goal.title = title.value; save(); });
-    card.appendChild(field("Goal", title));
-
-    var why = document.createElement("textarea");
-    why.id = "goal-why-" + index; why.rows = 2;
-    why.placeholder = "Why does this matter to you?";
-    why.value = goal.why || "";
-    why.addEventListener("input", function () { goal.why = why.value; save(); });
-    card.appendChild(field("Why it matters", why));
-
-    var date = document.createElement("input");
-    date.type = "date"; date.id = "goal-date-" + index;
-    date.min = YEAR + "-01-01"; date.max = YEAR + "-12-31";
-    date.value = goal.targetDate || "";
-    date.addEventListener("input", function () { goal.targetDate = date.value; save(); renderGoals(); });
-    card.appendChild(field("Target date", date));
-    if (goal.targetDate) {
-      var daysLeft = Math.round((parseKey(goal.targetDate) - parseKey(todayKey())) / 86400000);
-      var pace = goalPace(goal);
-      var line = h("p", "habit-meta");
-      line.appendChild(document.createTextNode(
-        daysLeft > 0 ? daysLeft + (daysLeft === 1 ? " day" : " days") + " remaining"
-        : daysLeft === 0 ? "Target date is today" : Math.abs(daysLeft) + " days past target"));
-      if (pace && goal.status === "active") {
-        line.appendChild(document.createTextNode(" · "));
-        line.appendChild(h("span", "pace " + pace.cls, pace.label));
-      }
-      card.appendChild(line);
-    }
-
-    var progLabel = h("label", "", "Progress");
-    progLabel.htmlFor = "goal-progress-" + index;
-    card.appendChild(progLabel);
-    var row = h("div", "goal-progress-row");
-    var range = document.createElement("input");
-    range.type = "range"; range.id = "goal-progress-" + index;
-    range.min = "0"; range.max = "100"; range.step = "1";
-    range.value = goal.progress;
-    var num = document.createElement("input");
-    num.type = "number"; num.min = "0"; num.max = "100";
-    num.value = goal.progress;
-    num.setAttribute("aria-label", "Progress percent");
-    num.style.width = "76px";
-    function setProgress(v, record) {
-      goal.progress = Math.min(100, Math.max(0, Math.round(v) || 0));
-      range.value = goal.progress;
-      num.value = goal.progress;
-      if (record) {
-        goal.history = goal.history || [];
-        var last = goal.history[goal.history.length - 1];
-        if (!last || last.progress !== goal.progress) {
-          goal.history.push({ date: todayKey(), progress: goal.progress });
-        }
-      }
-      save();
-    }
-    range.addEventListener("input", function () { setProgress(parseInt(range.value, 10), false); });
-    range.addEventListener("change", function () { setProgress(parseInt(range.value, 10), true); });
-    num.addEventListener("input", function () { setProgress(parseInt(num.value, 10), false); });
-    num.addEventListener("change", function () { setProgress(parseInt(num.value, 10), true); });
-    row.appendChild(range);
-    row.appendChild(num);
-    row.appendChild(h("span", "goal-progress-value", "%"));
-    card.appendChild(row);
+    card.appendChild(h("p", "goal-title-display", goal.title || "Name this goal below"));
+    if (goal.why) card.appendChild(h("p", "goal-why-display", goal.why));
+    var metric = h("div", "goal-metric", String(goal.progress || 0));
+    metric.appendChild(h("span", "unit", "% there"));
+    card.appendChild(metric);
     var bar = h("div", "progress");
-    bar.style.marginTop = "8px";
+    bar.style.marginTop = "10px";
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", (goal.title || goal.area) + " progress");
+    bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
+    bar.setAttribute("aria-valuenow", String(goal.progress || 0));
     var barFill = h("div", "progress-fill");
-    barFill.style.width = goal.progress + "%";
+    barFill.style.width = (goal.progress || 0) + "%";
+    barFill.style.background = "linear-gradient(92deg, " + goalColor + ", var(--accent2, var(--accent)))";
     bar.appendChild(barFill);
     card.appendChild(bar);
-
-    var status = selectInput("goal-status-" + index, [
-      { value: "active", label: "Active" }, { value: "paused", label: "Paused" },
-      { value: "achieved", label: "Achieved" }, { value: "dropped", label: "Dropped" }
-    ], goal.status || "active");
-    status.addEventListener("change", function () {
-      goal.status = status.value;
-      if (status.value === "achieved" && !goal.achievedOn) goal.achievedOn = todayKey();
-      if (status.value !== "achieved") goal.achievedOn = "";
-      save(); renderGoals();
-    });
-    card.appendChild(field("Status", status));
+    var footParts = [];
+    if (goal.targetDate) {
+      var daysLeft = Math.round((parseKey(goal.targetDate) - parseKey(todayKey())) / 86400000);
+      footParts.push(daysLeft > 0 ? daysLeft + (daysLeft === 1 ? " day" : " days") + " remaining"
+        : daysLeft === 0 ? "Target date is today" : Math.abs(daysLeft) + " days past target");
+      footParts.push("by " + fmtDate(goal.targetDate, { day: "numeric", month: "short", year: "numeric" }));
+    } else {
+      footParts.push("No target date yet");
+    }
+    var pace = goalPace(goal);
+    var foot = h("p", "goal-foot", footParts.join(" · "));
+    if (pace && goal.status === "active") {
+      foot.appendChild(document.createTextNode(" · "));
+      foot.appendChild(h("span", "pace " + pace.cls, pace.label));
+    }
+    card.appendChild(foot);
 
     card.appendChild(h("label", "", "Milestones"));
     var msList = h("ul", "milestone-list");
@@ -1382,6 +1885,7 @@ function renderGoals() {
       label.style.display = "flex"; label.style.gap = "10px"; label.style.alignItems = "center"; label.style.flex = "1";
       var box = document.createElement("input");
       box.type = "checkbox"; box.checked = !!ms.done;
+      box.style.setProperty("--check-color", goalColor);
       box.addEventListener("change", function () { ms.done = box.checked; save(); renderGoals(); });
       label.appendChild(box);
       label.appendChild(h("span", "", ms.text + (ms.date ? " — " + fmtDate(ms.date, { day: "numeric", month: "short" }) : "")));
@@ -1414,19 +1918,93 @@ function renderGoals() {
     });
     card.appendChild(msForm);
 
+    /* Edit details (everything saves as you type) */
+    var edit = h("details", "goal-edit");
+    if (!goal.title) edit.open = true;
+    edit.appendChild(h("summary", "", "Edit goal"));
+    var areaInput = textInput("goal-area-" + index, goal.area, "Category");
+    areaInput.addEventListener("input", function () { goal.area = areaInput.value; save(); });
+    edit.appendChild(field("Category", areaInput));
+    var title = textInput("goal-title-" + index, goal.title,
+      index === 0 ? "e.g. Run a half marathon" : index === 1 ? "e.g. Save for an emergency fund" : "e.g. Read 24 books");
+    title.className = "goal-title";
+    title.addEventListener("input", function () { goal.title = title.value; save(); });
+    title.addEventListener("change", renderGoals);
+    edit.appendChild(field("Goal", title));
+    var why = document.createElement("textarea");
+    why.id = "goal-why-" + index; why.rows = 2;
+    why.placeholder = "Why does this matter to you?";
+    why.value = goal.why || "";
+    why.addEventListener("input", function () { goal.why = why.value; save(); });
+    why.addEventListener("change", renderGoals);
+    edit.appendChild(field("Why it matters", why));
+    var date = document.createElement("input");
+    date.type = "date"; date.id = "goal-date-" + index;
+    date.min = YEAR + "-01-01"; date.max = YEAR + "-12-31";
+    date.value = goal.targetDate || "";
+    date.addEventListener("input", function () { goal.targetDate = date.value; save(); renderGoals(); });
+    edit.appendChild(field("Target date", date));
+
+    var progLabel = h("label", "", "Progress");
+    progLabel.htmlFor = "goal-progress-" + index;
+    edit.appendChild(progLabel);
+    var row = h("div", "goal-progress-row");
+    var range = document.createElement("input");
+    range.type = "range"; range.id = "goal-progress-" + index;
+    range.min = "0"; range.max = "100"; range.step = "1";
+    range.value = goal.progress;
+    range.style.setProperty("--range-color", goalColor);
+    var num = document.createElement("input");
+    num.type = "number"; num.min = "0"; num.max = "100";
+    num.value = goal.progress;
+    num.setAttribute("aria-label", "Progress percent");
+    num.style.width = "76px";
+    function setProgress(v, record) {
+      goal.progress = Math.min(100, Math.max(0, Math.round(v) || 0));
+      range.value = goal.progress;
+      num.value = goal.progress;
+      if (record) {
+        goal.history = goal.history || [];
+        var last = goal.history[goal.history.length - 1];
+        if (!last || last.progress !== goal.progress) {
+          goal.history.push({ date: todayKey(), progress: goal.progress });
+        }
+      }
+      save();
+    }
+    range.addEventListener("input", function () { setProgress(parseInt(range.value, 10), false); });
+    range.addEventListener("change", function () { setProgress(parseInt(range.value, 10), true); renderGoals(); });
+    num.addEventListener("input", function () { setProgress(parseInt(num.value, 10), false); });
+    num.addEventListener("change", function () { setProgress(parseInt(num.value, 10), true); renderGoals(); });
+    row.appendChild(range);
+    row.appendChild(num);
+    row.appendChild(h("span", "goal-progress-value", "%"));
+    edit.appendChild(row);
+
+    var status = selectInput("goal-status-" + index, [
+      { value: "active", label: "Active" }, { value: "paused", label: "Paused" },
+      { value: "achieved", label: "Achieved" }, { value: "dropped", label: "Dropped" }
+    ], goal.status || "active");
+    status.addEventListener("change", function () {
+      goal.status = status.value;
+      if (status.value === "achieved" && !goal.achievedOn) goal.achievedOn = todayKey();
+      if (status.value !== "achieved") goal.achievedOn = "";
+      save(); renderGoals();
+    });
+    edit.appendChild(field("Status", status));
+
     var catchUp = document.createElement("textarea");
     catchUp.id = "goal-catchup-" + index; catchUp.rows = 2;
     catchUp.placeholder = "If you fall behind, how will you catch up?";
     catchUp.value = goal.catchUp || "";
     catchUp.addEventListener("input", function () { goal.catchUp = catchUp.value; save(); });
-    card.appendChild(field("Catch-up plan", catchUp));
-
+    edit.appendChild(field("Catch-up plan", catchUp));
     var next = document.createElement("textarea");
     next.id = "goal-next-" + index; next.rows = 3;
     next.placeholder = "The next small steps, one per line.";
     next.value = goal.nextActions || "";
     next.addEventListener("input", function () { goal.nextActions = next.value; save(); });
-    card.appendChild(field("Recommended next actions", next));
+    edit.appendChild(field("Recommended next actions", next));
 
     if (goal.history && goal.history.length) {
       var hist = h("details", "habit-details");
@@ -1437,11 +2015,67 @@ function renderGoals() {
         histList.appendChild(h("li", "", fmtDate(entry.date, { day: "numeric", month: "short", year: "numeric" }) + " — " + entry.progress + "%"));
       });
       hist.appendChild(histList);
-      card.appendChild(hist);
+      edit.appendChild(hist);
     }
+    var remove = h("button", "btn btn-danger btn-small", "Remove goal");
+    remove.type = "button";
+    remove.style.marginTop = "12px";
+    remove.addEventListener("click", function () {
+      if (!window.confirm("Remove this goal?")) return;
+      state.goals = state.goals.filter(function (g) { return g.id !== goal.id; });
+      save(); renderGoals();
+    });
+    edit.appendChild(remove);
+    card.appendChild(edit);
     grid.appendChild(card);
   });
   root.appendChild(grid);
+
+  /* Month by month */
+  var monthCard = h("div", "card");
+  var mHead = h("div", "page-head");
+  mHead.style.margin = "0 0 14px";
+  var mLeft = h("div");
+  mLeft.appendChild(h("h2", "", "2027, month by month"));
+  mLeft.appendChild(h("p", "head-sub", "One focus a month beats twelve at once. Tap a month to set its focus."));
+  mHead.appendChild(mLeft);
+  var savePlan = h("button", "btn", "Save plan");
+  savePlan.type = "button";
+  var saveNote = h("span", "card-count", "");
+  savePlan.addEventListener("click", function () {
+    save();
+    saveNote.textContent = "Saved";
+    setTimeout(function () { saveNote.textContent = ""; }, 2200);
+  });
+  var mRight = h("div", "head-side");
+  mRight.appendChild(saveNote);
+  mRight.appendChild(savePlan);
+  mHead.appendChild(mRight);
+  monthCard.appendChild(mHead);
+  var tiles = h("div", "month-tiles");
+  var nowDate = new Date();
+  for (var m = 0; m < 12; m++) {
+    (function (month) {
+      var isCurrent = nowDate.getFullYear() === YEAR && nowDate.getMonth() === month;
+      var tile = h("button", "month-tile" + (isCurrent ? " current" : ""));
+      tile.type = "button";
+      var name = new Date(YEAR, month, 1).toLocaleDateString(undefined, { month: "short" });
+      tile.appendChild(h("span", "mt-name", name));
+      tile.appendChild(h("span", "mt-focus", (state.monthFocus || {})[month] || "Set a focus"));
+      tile.setAttribute("aria-label", name + " focus: " + ((state.monthFocus || {})[month] || "not set") + ". Tap to edit.");
+      tile.addEventListener("click", function () {
+        var next = window.prompt("One focus for " + name + " 2027", (state.monthFocus || {})[month] || "");
+        if (next === null) return;
+        if (!state.monthFocus) state.monthFocus = {};
+        if (next.trim()) state.monthFocus[month] = next.trim();
+        else delete state.monthFocus[month];
+        save(); renderGoals();
+      });
+      tiles.appendChild(tile);
+    })(m);
+  }
+  monthCard.appendChild(tiles);
+  root.appendChild(monthCard);
 }
 
 /* ---------- BALANCE ---------- */
@@ -1451,6 +2085,7 @@ var PRESETS = {
   recovery: { sleep: 63, work: 25, chores: 5, health: 10, family: 14, growth: 4, fun: 10, money: 2, calm: 14 },
   family: { sleep: 56, work: 35, chores: 10, health: 6, family: 25, growth: 4, fun: 10, money: 3, calm: 7 }
 };
+var balancePeriod = "week"; // week | month | year (display scale; sliders stay weekly)
 function pieSlice(cx, cy, r, startAngle, endAngle) {
   var x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
   var x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
@@ -1465,56 +2100,46 @@ function renderBalance() {
   var total = 0;
   state.areas.forEach(function (a) { total += source[a.key] || 0; });
   var spare = 168 - total;
+  var factor = balancePeriod === "month" ? 52 / 12 : balancePeriod === "year" ? 52 : 1;
+  var periodTotal = Math.round(168 * factor);
+  function scaled(hours) { return Math.round(hours * factor); }
 
-  var hero = h("div", "card hero");
-  hero.appendChild(h("p", "hero-date",
-    spare >= 0 ? "This life fits, with " + spare + (spare === 1 ? " hour" : " hours") + " to spare."
-               : "This life is " + Math.abs(spare) + (Math.abs(spare) === 1 ? " hour" : " hours") + " over a week. Something has to give."));
-  hero.appendChild(h("p", "hero-sub",
-    "A week has 168 hours. " +
-    (spare > 30 ? "That is a lot of unclaimed time — give some of it a job." :
-     spare >= 0 ? "Sleep, work, and chores are fixed hours; the rest is yours to design." :
-     "Over-allocation warning: trim something before the week trims you.")));
-  var modeRow = h("div", "scale-row");
-  modeRow.style.marginTop = "14px";
-  modeRow.setAttribute("role", "radiogroup");
-  modeRow.setAttribute("aria-label", "Editing actual or ideal balance");
-  [["actual", "Actual week"], ["ideal", "Ideal week"]].forEach(function (pair) {
+  var head = h("div", "page-head");
+  var headLeft = h("div");
+  headLeft.appendChild(h("h1", "", "Where your time goes"));
+  headLeft.appendChild(h("p", "head-sub", "168 hours a week. Spend them on purpose. " +
+    (spare >= 0 ? "This life fits, with " + spare + (spare === 1 ? " hour" : " hours") + " to spare."
+                : "This life is " + Math.abs(spare) + (Math.abs(spare) === 1 ? " hour" : " hours") + " over a week. Something has to give.")));
+  head.appendChild(headLeft);
+  var period = h("div", "segmented");
+  period.setAttribute("role", "radiogroup");
+  period.setAttribute("aria-label", "Balance period");
+  [["week", "Week"], ["month", "Month"], ["year", "Year"]].forEach(function (pair) {
     var btn = h("button", "", pair[1]);
     btn.type = "button";
     btn.setAttribute("role", "radio");
-    btn.setAttribute("aria-checked", balanceMode === pair[0] ? "true" : "false");
-    btn.addEventListener("click", function () { balanceMode = pair[0]; renderBalance(); });
-    modeRow.appendChild(btn);
+    btn.setAttribute("aria-checked", balancePeriod === pair[0] ? "true" : "false");
+    btn.addEventListener("click", function () { balancePeriod = pair[0]; renderBalance(); });
+    period.appendChild(btn);
   });
-  hero.appendChild(modeRow);
-  var presetRow = h("div", "scale-row");
-  presetRow.style.marginTop = "10px";
-  presetRow.setAttribute("aria-label", "Balance presets");
-  [["balanced", "Balanced"], ["career", "Career push"], ["recovery", "Recovery"], ["family", "Family first"]]
-    .forEach(function (pair) {
-      var btn = h("button", "", pair[1]);
-      btn.type = "button";
-      btn.addEventListener("click", function () {
-        var preset = PRESETS[pair[0]];
-        Object.keys(preset).forEach(function (k) { source[k] = preset[k]; });
-        save(); renderBalance();
-      });
-      presetRow.appendChild(btn);
-    });
-  hero.appendChild(h("p", "habit-meta", "Presets (apply to the " + balanceMode + " week):"));
-  hero.appendChild(presetRow);
-  root.appendChild(hero);
+  head.appendChild(period);
+  root.appendChild(head);
 
-  var grid = h("div", "grid grid-balance");
-  var chartCard = h("div", "card chart-card");
-  chartCard.appendChild(h("h2", "", "Where the " + balanceMode + " week goes"));
+  var layout = h("div", "balance-layout");
+  var mainCard = h("div", "card balance-main");
+  mainCard.appendChild(h("h2", "", "Your " + balancePeriod + ", in hours"));
+  mainCard.appendChild(h("p", "habit-meta", "Drag a slider. Watch the week reshape." +
+    (balancePeriod !== "week" ? " Hours shown per " + balancePeriod + "; sliders still plan the week." : "")));
+  var flex = h("div", "balance-flex");
+
+  /* Solid pie with thin gaps + overlay total */
+  var pieWrap = h("div", "pie-wrap");
   var NS = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 200 200");
   svg.id = "balance-chart";
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Donut chart of weekly hours: " + state.areas.map(function (a) {
+  svg.setAttribute("aria-label", "Pie chart of weekly hours: " + state.areas.map(function (a) {
     return a.label + " " + (source[a.key] || 0) + " hours";
   }).join(", ") + ". " + Math.abs(spare) + " hours " + (spare >= 0 ? "spare" : "over") + ".");
   var angle = -Math.PI / 2;
@@ -1526,91 +2151,68 @@ function renderBalance() {
       if (sweep >= Math.PI * 2 - 0.0001) {
         var circle = document.createElementNS(NS, "circle");
         circle.setAttribute("cx", "100"); circle.setAttribute("cy", "100");
-        circle.setAttribute("r", "92"); circle.setAttribute("fill", area.color);
+        circle.setAttribute("r", "96"); circle.setAttribute("fill", area.color);
         svg.appendChild(circle);
       } else {
         var path = document.createElementNS(NS, "path");
-        path.setAttribute("d", pieSlice(100, 100, 92, angle, angle + sweep));
+        path.setAttribute("d", pieSlice(100, 100, 96, angle, angle + sweep));
         path.setAttribute("fill", area.color);
+        path.setAttribute("stroke", "var(--surface)");
+        path.setAttribute("stroke-width", "2");
         svg.appendChild(path);
       }
       angle += sweep;
     });
-    var hole = document.createElementNS(NS, "circle");
-    hole.setAttribute("cx", "100"); hole.setAttribute("cy", "100"); hole.setAttribute("r", "52");
-    hole.setAttribute("fill", "var(--surface)");
-    svg.appendChild(hole);
-    var center = document.createElementNS(NS, "text");
-    center.setAttribute("x", "100"); center.setAttribute("y", "97");
-    center.setAttribute("text-anchor", "middle");
-    center.setAttribute("fill", "var(--ink)");
-    center.setAttribute("font-size", "19"); center.setAttribute("font-weight", "700");
-    center.textContent = total + "h";
-    svg.appendChild(center);
-    var centerSub = document.createElementNS(NS, "text");
-    centerSub.setAttribute("x", "100"); centerSub.setAttribute("y", "116");
-    centerSub.setAttribute("text-anchor", "middle");
-    centerSub.setAttribute("fill", "var(--muted)");
-    centerSub.setAttribute("font-size", "11");
-    centerSub.textContent = "of 168h";
-    svg.appendChild(centerSub);
   }
-  chartCard.appendChild(svg);
-  var legend = h("ul", "chart-legend");
-  state.areas.forEach(function (area) {
-    var li = h("li");
-    var dot = h("span", "dot");
-    dot.style.background = area.color;
-    li.appendChild(dot);
-    li.appendChild(h("span", "", area.label + (area.fixed ? " (fixed)" : "")));
-    li.appendChild(h("span", "hours", (source[area.key] || 0) + " h"));
-    legend.appendChild(li);
-  });
-  var spareLi = h("li");
-  var spareDot = h("span", "dot");
-  spareDot.style.background = "transparent";
-  spareDot.style.border = "2px dashed currentColor";
-  spareLi.appendChild(spareDot);
-  spareLi.appendChild(h("span", "", spare >= 0 ? "Spare" : "Over"));
-  spareLi.appendChild(h("span", "hours", Math.abs(spare) + " h"));
-  legend.appendChild(spareLi);
-  chartCard.appendChild(legend);
-  grid.appendChild(chartCard);
+  pieWrap.appendChild(svg);
+  var pieCenter = h("div", "pie-center");
+  pieCenter.appendChild(h("span", "pie-total", periodTotal + "h"));
+  pieCenter.appendChild(h("span", "pie-sub", "in a " + balancePeriod));
+  pieWrap.appendChild(pieCenter);
+  flex.appendChild(pieWrap);
 
-  var inputsCard = h("div", "card");
-  inputsCard.appendChild(h("h2", "", "Weekly hours — " + balanceMode));
+  /* Slider rows */
+  var sliders = h("div");
   state.areas.forEach(function (area) {
     var row = h("div", "balance-row");
-    var head = h("div", "balance-row-head");
-    var label = h("label", "", area.label + (area.fixed ? " (fixed)" : ""));
+    var rowHead = h("div", "balance-row-head");
+    var label = h("label");
     label.htmlFor = "balance-" + area.key;
-    var numWrap = h("span");
+    var dot = h("span", "dot");
+    dot.style.background = area.color;
+    label.appendChild(dot);
+    label.appendChild(document.createTextNode(area.label + (area.fixed ? " (fixed)" : "")));
+    var outWrap = h("span");
     var num = document.createElement("input");
     num.type = "number"; num.min = "0"; num.max = "120";
     num.value = source[area.key] || 0;
-    num.style.width = "70px";
     num.setAttribute("aria-label", area.label + " hours per week");
-    numWrap.appendChild(num);
-    numWrap.appendChild(document.createTextNode(" h"));
-    head.appendChild(label);
-    head.appendChild(numWrap);
+    var out = h("output", "", scaled(source[area.key] || 0) + "h");
+    outWrap.appendChild(num);
+    outWrap.appendChild(document.createTextNode(balancePeriod === "week" ? " h" : " h/wk · "));
+    if (balancePeriod !== "week") outWrap.appendChild(out);
+    rowHead.appendChild(label);
+    rowHead.appendChild(outWrap);
     var range = document.createElement("input");
     range.type = "range"; range.id = "balance-" + area.key;
     range.min = "0"; range.max = "80"; range.step = "1";
     range.value = source[area.key] || 0;
+    range.style.setProperty("--range-color", area.color);
     range.addEventListener("input", function () {
       source[area.key] = parseInt(range.value, 10);
       num.value = source[area.key];
+      out.textContent = scaled(source[area.key]) + "h";
       save(); renderBalanceSoft();
     });
     range.addEventListener("change", renderBalance);
     num.addEventListener("input", function () {
       source[area.key] = Math.min(120, Math.max(0, parseInt(num.value, 10) || 0));
       range.value = Math.min(80, source[area.key]);
+      out.textContent = scaled(source[area.key]) + "h";
       save(); renderBalanceSoft();
     });
     num.addEventListener("change", renderBalance);
-    row.appendChild(head);
+    row.appendChild(rowHead);
     row.appendChild(range);
     if (!area.fixed && DEFAULT_AREAS.every(function (a) { return a.key !== area.key; })) {
       var del = h("button", "icon-btn", "Remove area");
@@ -1623,10 +2225,10 @@ function renderBalance() {
       });
       row.appendChild(del);
     }
-    inputsCard.appendChild(row);
+    sliders.appendChild(row);
   });
   var addForm = h("form", "add-form");
-  addForm.style.marginTop = "14px";
+  addForm.style.marginTop = "12px";
   var areaInput = textInput("", "", "Add a custom life area…");
   areaInput.setAttribute("aria-label", "Custom life area name");
   var addBtn = h("button", "", "Add"); addBtn.type = "submit";
@@ -1636,15 +2238,127 @@ function renderBalance() {
     var labelText = areaInput.value.trim();
     if (!labelText) return;
     var key = "custom-" + uid();
-    var palette = ["#0f766e", "#9333ea", "#ea580c", "#4d7c0f", "#be185d"];
+    var palette = ["#f02d7d", "#af8cf1", "#f78658", "#7c8cf8", "#ffc24b"];
     state.areas.push({ key: key, label: labelText, color: palette[state.areas.length % palette.length], fixed: false });
     state.balance[key] = 2;
     state.idealBalance[key] = 2;
     save(); renderBalance();
   });
-  inputsCard.appendChild(addForm);
-  grid.appendChild(inputsCard);
-  root.appendChild(grid);
+  sliders.appendChild(addForm);
+  flex.appendChild(sliders);
+  mainCard.appendChild(flex);
+
+  var foot = h("div", "balance-foot");
+  var plannedStat = h("div", "foot-stat");
+  plannedStat.appendChild(h("span", "foot-label", "Planned"));
+  var plannedVal = h("span", "foot-value", scaled(total) + "h");
+  plannedVal.id = "balance-planned";
+  plannedStat.appendChild(plannedVal);
+  var unplannedStat = h("div", "foot-stat");
+  unplannedStat.appendChild(h("span", "foot-label", spare >= 0 ? "Unplanned" : "Over by"));
+  var unplannedVal = h("span", "foot-value", scaled(Math.abs(spare)) + "h");
+  unplannedVal.id = "balance-unplanned";
+  unplannedStat.appendChild(unplannedVal);
+  foot.appendChild(plannedStat);
+  foot.appendChild(unplannedStat);
+  foot.appendChild(h("span", "spacer"));
+  var reset = h("button", "btn", "Reset to a balanced week");
+  reset.type = "button";
+  reset.addEventListener("click", function () {
+    Object.keys(PRESETS.balanced).forEach(function (k) { source[k] = PRESETS.balanced[k]; });
+    save(); renderBalance();
+  });
+  foot.appendChild(reset);
+  mainCard.appendChild(foot);
+  layout.appendChild(mainCard);
+
+  /* Right column: Balance check + One small shift */
+  var side = h("div", "balance-side");
+  var check = h("div", "card");
+  check.appendChild(h("h2", "", "Balance check"));
+  var verdicts = [];
+  var sleepH = source.sleep || 0, workH = source.work || 0;
+  verdicts.push({ color: "#7c8cf8", label: "Sleep", text: sleepH >= 56 ? sleepH + "h — a full night's worth, protected." : sleepH >= 49 ? sleepH + "h — a little light. Guard the edges." : sleepH + "h — too little. Everything else pays for this." });
+  verdicts.push({ color: "#f78658", label: "Work", text: workH <= 40 ? workH + "h — inside a standard week." : workH <= 50 ? workH + "h — a push week. Make sure it ends." : workH + "h — this is crowding out the rest of life." });
+  var joy = (source.family || 0) + (source.fun || 0) + (source.calm || 0);
+  verdicts.push({ color: "#f395c5", label: "Family, fun & calm", text: joy >= 21 ? joy + "h — life is visibly in the week." : joy >= 12 ? joy + "h — present, but thin." : joy + "h — barely there. The week is all duty." });
+  verdicts.push({ color: "#ffc24b", label: "Spare", text: spare > 30 ? spare + "h unclaimed — give some of it a job." : spare >= 0 ? spare + "h to spare — room to breathe." : Math.abs(spare) + "h over — trim before the week trims you." });
+  verdicts.forEach(function (v) {
+    var row = h("div", "check-verdict");
+    var dot = h("span", "cv-dot");
+    dot.style.background = v.color;
+    row.appendChild(dot);
+    var text = h("div");
+    text.appendChild(h("div", "cv-label", v.label));
+    text.appendChild(h("div", "cv-text", v.text));
+    row.appendChild(text);
+    check.appendChild(row);
+  });
+  side.appendChild(check);
+
+  var shift = h("div", "card");
+  shift.appendChild(h("h2", "", "One small shift"));
+  var gapArea = null, gap = 0;
+  state.areas.forEach(function (a) {
+    if (a.fixed) return;
+    var diff = (state.idealBalance[a.key] || 0) - (state.balance[a.key] || 0);
+    if (diff > gap) { gap = diff; gapArea = a; }
+  });
+  var donor = null, donorHours = 0;
+  state.areas.forEach(function (a) {
+    if (gapArea && a.key === gapArea.key) return;
+    if ((state.balance[a.key] || 0) > donorHours && a.key !== "sleep") { donorHours = state.balance[a.key]; donor = a; }
+  });
+  if (gapArea && donor && donorHours > 1) {
+    shift.appendChild(h("p", "habit-meta",
+      gapArea.label + " is " + gap + "h below your ideal week. Move 1 hour from " + donor.label +
+      " to " + gapArea.label + " — small enough to actually happen."));
+    var apply = h("button", "btn btn-primary", "Apply this shift");
+    apply.type = "button";
+    apply.addEventListener("click", function () {
+      state.balance[donor.key] = Math.max(0, (state.balance[donor.key] || 0) - 1);
+      state.balance[gapArea.key] = (state.balance[gapArea.key] || 0) + 1;
+      save(); renderBalance();
+    });
+    shift.appendChild(apply);
+  } else {
+    shift.appendChild(h("p", "habit-meta", "Your actual week already matches your ideal. Design an ideal week below and this card will suggest the smallest step toward it."));
+  }
+  side.appendChild(shift);
+
+  /* Mode + presets (actual/ideal editing stays reachable) */
+  var modeCard = h("div", "card");
+  modeCard.appendChild(h("h2", "", "Actual or ideal?"));
+  var modeRow = h("div", "segmented");
+  modeRow.setAttribute("role", "radiogroup");
+  modeRow.setAttribute("aria-label", "Editing actual or ideal balance");
+  [["actual", "Actual week"], ["ideal", "Ideal week"]].forEach(function (pair) {
+    var btn = h("button", "", pair[1]);
+    btn.type = "button";
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", balanceMode === pair[0] ? "true" : "false");
+    btn.addEventListener("click", function () { balanceMode = pair[0]; renderBalance(); });
+    modeRow.appendChild(btn);
+  });
+  modeCard.appendChild(modeRow);
+  modeCard.appendChild(h("p", "habit-meta", "Presets (apply to the " + balanceMode + " week):"));
+  var presetRow = h("div", "scale-row");
+  presetRow.setAttribute("aria-label", "Balance presets");
+  [["balanced", "Balanced"], ["career", "Career push"], ["recovery", "Recovery"], ["family", "Family first"]]
+    .forEach(function (pair) {
+      var btn = h("button", "", pair[1]);
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        var preset = PRESETS[pair[0]];
+        Object.keys(preset).forEach(function (k) { source[k] = preset[k]; });
+        save(); renderBalance();
+      });
+      presetRow.appendChild(btn);
+    });
+  modeCard.appendChild(presetRow);
+  side.appendChild(modeCard);
+  layout.appendChild(side);
+  root.appendChild(layout);
 
   /* Ideal vs actual */
   var compare = h("div", "card");
@@ -1672,17 +2386,16 @@ function renderBalance() {
   root.appendChild(compare);
 }
 function renderBalanceSoft() {
-  /* Live headline update while sliding, without rebuilding inputs. */
+  /* Live footer update while sliding, without rebuilding inputs. */
   var source = balanceMode === "ideal" ? state.idealBalance : state.balance;
   var total = 0;
   state.areas.forEach(function (a) { total += source[a.key] || 0; });
   var spare = 168 - total;
-  var hero = document.querySelector("#view-balance .hero-date");
-  if (hero) {
-    hero.textContent = spare >= 0
-      ? "This life fits, with " + spare + (spare === 1 ? " hour" : " hours") + " to spare."
-      : "This life is " + Math.abs(spare) + (Math.abs(spare) === 1 ? " hour" : " hours") + " over a week. Something has to give.";
-  }
+  var factor = balancePeriod === "month" ? 52 / 12 : balancePeriod === "year" ? 52 : 1;
+  var planned = document.getElementById("balance-planned");
+  var unplanned = document.getElementById("balance-unplanned");
+  if (planned) planned.textContent = Math.round(total * factor) + "h";
+  if (unplanned) unplanned.textContent = Math.round(Math.abs(spare) * factor) + "h";
 }
 
 /* ---------- REVIEW, INSIGHTS, COACH ---------- */
@@ -1866,7 +2579,7 @@ function renderReview() {
   var c3 = h("div", "card");
   c3.appendChild(h("h2", "", "Sleep trend (hours)"));
   c3.appendChild(lineChartSVG(sleepKeys.map(function (k) { return state.sleep[k]; }),
-    "Sleep hours trend over the last " + sleepKeys.length + " logged nights", "#2563eb"));
+    "Sleep hours trend over the last " + sleepKeys.length + " logged nights", "#7c8cf8"));
   chartGrid.appendChild(c3);
 
   var c4 = h("div", "card");
@@ -1887,6 +2600,7 @@ function renderReview() {
 
   /* Coach */
   var coach = h("div", "card");
+  coach.id = "coach-card";
   coach.appendChild(h("h2", "", "Weekly coach summary"));
   coach.appendChild(h("p", "habit-meta", "Rule-based summary generated locally from your real logged data — no AI service, nothing leaves this browser. An optional bring-your-own API key field lives in Settings for your own experiments; the built-in coach never sends data anywhere."));
   var coachList = h("ul");
@@ -2652,6 +3366,7 @@ function renderAccountCard() {
 
 /* ---------- SKINS & CUSTOMIZATION (section O) ---------- */
 var SKINS = [
+  { id: "plum", name: "Plum Evening", bg: "#1c141d", surface: "#2a1822", ink: "#fff5f2", muted: "#c9a9b8", accent: "#f43f7f", accent2: "#ff8a5c", accentInk: "#2a0a18", soft: "#3d2432", border: "rgba(255,200,220,0.16)" },
   { id: "light",    bg: "#f6f7f9", surface: "#ffffff", ink: "#17202a", muted: "#4b5a6a", accent: "#2563eb", accentInk: "#ffffff", soft: "#dbeafe", border: "#d8dee6" },
   { id: "dark",     bg: "#12151a", surface: "#1c2129", ink: "#e8edf3", muted: "#a5b2c2", accent: "#60a5fa", accentInk: "#0a1628", soft: "#24344d", border: "#2e3745" },
   { id: "midnight", bg: "#070b1a", surface: "#101736", ink: "#e6eaff", muted: "#a3aede", accent: "#818cf8", accentInk: "#111133", soft: "#232a5c", border: "#2b3468" },
@@ -2691,7 +3406,7 @@ function allSkins() {
 }
 function findSkin(id) {
   var found = allSkins().filter(function (s) { return s.id === id; })[0];
-  return found || SKINS[3];
+  return found || SKINS[0];
 }
 function hexToRgb(hex) {
   var m = String(hex || "").replace("#", "");
@@ -2725,7 +3440,7 @@ function currentSkinId() {
     var isDay = dayStart <= nightStart ? (mins >= dayStart && mins < nightStart) : (mins >= dayStart || mins < nightStart);
     return isDay ? auto.daySkin : auto.nightSkin;
   }
-  return state.settings.skinId || "forest";
+  return state.settings.skinId || "plum";
 }
 function applySkin(view) {
   if (typeof SKINS === 'undefined' || !SKINS) return;
@@ -2736,6 +3451,7 @@ function applySkin(view) {
     "--muted": skin.muted, "--accent": skin.accent,
     "--accent-ink": skin.accentInk || bestInkOn(skin.accent),
     "--accent-soft": skin.soft, "--border": skin.border,
+    "--accent2": skin.accent2 || skin.accent,
     "--radius": (state.settings.radius === undefined ? 16 : state.settings.radius) + "px",
     "--font-family": FONT_STACKS[state.settings.font || "system"],
     "--font-scale": String(state.settings.fontScale || 1),
@@ -2752,7 +3468,8 @@ function applySkin(view) {
     vars["--accent-ink"] = bestInkOn(override);
   }
   Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
-  document.body.setAttribute("data-cardstyle", state.settings.cardStyle || "shadow");
+  document.body.setAttribute("data-skin", skin.id);
+  document.body.setAttribute("data-cardstyle", state.settings.cardStyle || "bordered");
   document.body.setAttribute("data-bgstyle", state.settings.bgStyle || "solid");
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", skin.accent);
@@ -2781,6 +3498,7 @@ function parseSkinCode(code) {
       state.settings.customSkins = state.settings.customSkins || [];
       state.settings.customSkins.push(skin);
       state.settings.skinId = skin.id;
+      state.settings.skinChosen = true;
       save();
     }
   } catch (e) { /* invalid share code: ignore */ }
@@ -2808,6 +3526,7 @@ function renderSkinsCard() {
     btn.appendChild(h("span", "skin-name", (skin.name || skin.id) + (skin.custom ? " (custom)" : "")));
     btn.addEventListener("click", function () {
       state.settings.skinId = skin.id;
+      state.settings.skinChosen = true;
       if (state.settings.autoSkin) state.settings.autoSkin.enabled = false;
       save(); applySkin(); renderSettings();
     });
@@ -2822,6 +3541,7 @@ function renderSkinsCard() {
     var pool = allSkins();
     var pick = pool[Math.floor(Math.random() * pool.length)];
     state.settings.skinId = pick.id;
+    state.settings.skinChosen = true;
     save(); applySkin(); renderSettings();
   });
   shuffleRow.appendChild(shuffle);
@@ -3064,6 +3784,7 @@ function renderSkinsCard() {
       state.settings.customSkins = state.settings.customSkins || [];
       state.settings.customSkins.push(skin);
       state.settings.skinId = skin.id;
+      state.settings.skinChosen = true;
       save(); applySkin(); renderSettings();
     } catch (e) {
       importNote.textContent = "Import failed: that is not a valid skin code or skin JSON.";
